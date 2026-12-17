@@ -38,10 +38,5 @@
       "namespace_id": "7102",
       "simple": { "limit": 15, "period": 60 }
     }
-  ],
-  "vars": {
-    "CF_ACCESS_TEAM_DOMAIN": "https://REPLACE_TEAM.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "REPLACE_WITH_ACCESS_AUD_TAG",
-    "ADMIN_EMAIL": "REPLACE_WITH_ADMIN_EMAIL"
-  }
+  ]
 }

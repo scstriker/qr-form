@@ -1,0 +1,4 @@
+# Cloudflare Access 单管理员本地联调配置示例（生产环境请在 wrangler.jsonc 或 Cloudflare Dashboard 配置，严禁添加任何绕过开关）
+CF_ACCESS_TEAM_DOMAIN=https://your-team-name.cloudflareaccess.com
+CF_ACCESS_AUD=0000000000000000000000000000000000000000000000000000000000000000
+ADMIN_EMAIL=admin@sensor-cloud.org

@@ -1,84 +1,66 @@
-# ITEIForm v2.0 —— Coding Agent 全栈实现启动提示词
+# ITEIForm 最终版（v2.1）—— Coding Agent 全栈实现启动提示词
 
-> **使用方法**：新建空项目目录（如 `mkdir itei-form && cd itei-form`），将《`ITEIForm-v2.0-架构与实施方案.md`》放入项目根目录下的 `docs/ITEIForm-v2.0-架构与实施方案.md`，然后将下方分割线内的全部提示词发送给你的 Coding Agent（Claude Code / Cursor / Codex 等）。
+> **使用方法**：
+>
+> 1. 新建空项目目录（注意：**不要放入旧版 v1.1 文档**，防止 Agent 串入复杂的多级审批状态机），将《`ITEIForm-最终版架构与实施方案.md`》保存为 `docs/ITEIForm-最终版架构与实施方案.md`。
+> 2. 将下方代码块内的完整启动提示词及**执行关键字**发送给你的 Coding Agent（Claude Code / Cursor / Codex CLI / Windsurf）。
+
+---
+
+## 配套快速启动关键字（可直接粘贴在会话首行）
+
+`[MODE: TDD_FULLSTACK] [STACK: CF_WORKER_HONO_D1_R2_REACT18_ANTD5] [DATA_MODEL: APPEND_ONLY_M2M_FILES] [SECURITY: ZERO_BYPASS_CF_ACCESS_MAGIC_BYTES]`
 
 ---
 
 ```prompt
-你现在是 ITEIForm 项目的首席全栈工程师。请严格遵循项目内 `docs/ITEIForm-v2.0-架构与实施方案.md` 的全部架构约束、数据模型与验收标准，从零构建一套生产级可用的“企业扫码填报与实时汇总在线表单系统（v2.0）”。
+你现在是 ITEIForm 项目的首席全栈工程师。请严格依据 `docs/ITEIForm-最终版架构与实施方案.md`（v2.1 定稿版），从零完整实现“企业扫码填报与实时汇总在线表单系统”。
 
-## 一、不可逾越的架构红线（务必逐条遵守）
+## 一、必须逐条兑现的架构红线与 6 项生产级技术契约
 
-1. **纯 Cloudflare 单体 Serverless 部署栈**：
-   - 单一 Cloudflare Worker 同时承载前端 Static Assets（SPA）、Hono 后端 API、Cloudflare D1（SQLite）和 Cloudflare R2（附件对象存储）。
-   - 严禁引入外部数据库、Redis、对象存储或第三方制码/统计外链服务。
-2. **技术栈基线锁定**：
-   - 前端：`React 18` + `TypeScript 5.x`（禁止使用 TS 7 预览版）+ `Vite 6`（`build.target: ['es2020', 'chrome90', 'safari14']`）+ `Ant Design 5.x`（主色调定制为政企深蓝 `#1f4f82`，风格克制严谨，严禁花哨渐变或大圆角营销风）。
-   - 校验与工具：前后端共用 `zod`；管理端动态按需加载 `exceljs`（导出 `.xlsx`）、`fflate`（打包附件 `.zip`）、`qrcode`（本地生成高清二维码 PNG）。
-   - 后端：`hono` 运行于 Cloudflare Workers。
-3. **唯一固定模板槽位设计**：
-   - 有且仅有一套固化在代码仓库中的表单模板 `shared/template.ts`（不要开发可视化拖拽建表器，不要引入 `@formily/*`，不要设计多模板数据库表）。
-   - 由于正式业务原表将在稍后替换接入，你现在必须在 `shared/template.ts` 中编写一份结构清晰、注释完备的【全题型演示占位模板】（覆盖 `text`、`textarea`、`number`、`radio`、`checkbox`、`select`、`date` 以及支持 PDF/图片的 `file` 题型，并将“企业全称”标记为 `isPrimaryLabel: true`），确保未来只需修改 `shared/template.ts` 一个文件即可无缝切换为真实业务表，在线汇总表列头、表单渲染、Zod 校验与 Excel 导出列全部自动由 `shared/template.ts` 驱动。
-4. **扁平 Append-Only 数据模型（仿 SurveyKing 卷王数据流）**：
-   - 一次提交就是 `submissions` 表中的一行扁平记录，服务端**不做**同企自动判重、**不设** `included/pending/locked` 复杂状态机，仅设 `active`（有效汇总）与 `deleted`（回收站软删除）两态。
-   - **管理后台严格只读**：在 `/admin` 的实时在线汇总大表和详情抽屉中，严禁提供修改企业已填单元格内容的编辑功能（数据清洗由管理员下载 `.xlsx` 后在本地完成），后台仅允许切换收集开关/截止时间/公告、查看与搜索、预览下载附件、移入回收站与从回收站恢复。
-5. **企业端防呆与附件安全**：
-   - **打开默认全空白**：不论 `localStorage` 中是否有 24h 未交草稿或 72h 已交快照，打开 `/f/:slug` 时所有输入框初始必须为空，仅允许通过顶部提示条由用户主动点击恢复或调出重报（调出 72h 快照修改重报时，自动附带 `previousReceipt` 并发起新请求）。
-   - **附件公开端“只写不读”**：`POST /api/v1/files` 必须校验文件大小与文件头真实魔数（Magic Bytes：仅允许 `%PDF-`、JPEG、PNG、WebP）并流式写入 R2；严禁在 `/api/v1/*` 暴露任何公开读取文件的接口（填报端本地预览一律用 `URL.createObjectURL`），仅 `/admin/api/v1/files/:fileId` 在校验管理员身份后可流式读取 R2。
-6. **单一管理员鉴权**：
-   - `/admin/api/*` 必须经过 Cloudflare Access JWT 验证中间件（使用 Web Crypto API 拉取并缓存 `CF_ACCESS_TEAM_DOMAIN/cdn-cgi/access/certs` 公钥验签，核对 `CF_ACCESS_AUD` 与 `ADMIN_EMAIL`）。
-   - 为保证本地开发与自动化测试闭环，仅当显式设置环境变量 `DEV_BYPASS_ACCESS === 'true'` 时允许本地跳过 JWT 校验，生产默认严格拦截（配置缺失时 fail-closed 返回 401/403）。
+1. **纯 Cloudflare Serverless 单体架构与技术基线**：
+   - 单一 Cloudflare Worker 承载 Static Assets（SPA）、Hono API、D1（SQLite）、私有 R2 与 Rate Limiting Binding。
+   - 前端锁定 `React 18` + `TypeScript 5.x`（禁用 TS 7 预览版）+ `Vite 6`（`build.target: ['es2020', 'chrome90', 'safari14']`）+ `Ant Design 5.x`（政企深蓝 `#1f4f82` 主题，界面克制清爽）。
+   - 管理端按需动态加载（`import()`）`exceljs`、`fflate`、`qrcode`，减小手机扫码填报页的首屏体积。
 
-## 二、目录结构要求
+2. **唯一固化模板槽位（`shared/template.ts`）**：
+   - 有且仅有一套固化在代码仓库中的表单模板，不建拖拽器、不引入 `@formily/*`、不做条件跳题。
+   - 现在请先在 `shared/template.ts` 中实现一套结构清晰、注释完整的【全题型演示占位模板】（覆盖 `text`、`textarea`、`number`、`radio`、`checkbox`、`select`、`date` 及同时支持图片与 PDF 的 `file` 题型，将“企业全称”设为 `isPrimaryLabel: true`）。确保日后仅需替换 `shared/template.ts` 一个文件，表单渲染、Zod 同构校验、后台在线表列头与 Excel 导出列头即可 100% 自动同步。
 
-请按以下标准工程结构组织代码：
-- `shared/`
-  - `schema-types.ts`：字段 Schema 类型与 API DTO 类型定义
-  - `template.ts`：【唯一模板固化文件】所有字段、校验属性与 Excel 列名定义
-  - `validator.ts`：由 `FormTemplate` 动态构建前后端同构 Zod Schema 的纯函数
-- `migrations/`
-  - `0001_init.sql`：`collection_config`、`submissions`、`files` 三张表及索引，附默认 `id=1` 初始配置种子数据
-- `worker/src/`
-  - `index.ts`：Hono 主应用入口、统一 JSON 错误处理、`Cache-Control: no-store` 头设置
-  - `middleware/access.ts`：Cloudflare Access 单管理员 JWT 验签中间件
-  - `utils/magic-bytes.ts`：PDF/JPEG/PNG/WebP 二进制魔数校验与回执号生成器（时间戳前缀 + Crockford Base32 高熵随机串）
-  - `routes/public.ts`：公开表单状态读取、流式附件上传 R2、带 `Idempotency-Key` 幂等提交
-  - `routes/admin.ts`：概览统计、收集配置修改、分页/搜索汇总查询、回收站状态切换、R2 附件预览下载、48h 孤儿附件清理
-- `src/`
-  - `main.tsx`、`App.tsx`（路由：`/f/:slug` 与根路径 `/` 渲染公开填报端，`/admin` 渲染管理工作台）
-  - `fill/`：企业扫码填报页（含微信/手机端单列自适应、电脑端宽屏卡片、“复制电脑端填写链接”、24h 草稿条、72h 快照重报条、受控附件上传卡片、提交回执结果页）
-  - `admin/`：类卷王管理后台（含投放开关与二维码 PNG 下载弹窗、统计概览卡片、支持列显隐与搜索的扁平在线汇总大表、右侧详情及图片/PDF 内嵌预览抽屉、回收站 Tab、本地 `ExcelJS` 安全导出器、本地 `fflate` 标准化重命名分卷 ZIP 打包器）
-- `tests/`
-  - 使用 `vitest` 编写核心单元与集成测试
-- `.github/workflows/deploy.yml`：GitHub Actions 部署流水线（`typecheck` → `test` → `build` → `wrangler d1 migrations apply --remote` → `wrangler deploy`）
+3. **【必改契约 1】R2 二进制流式上传 + `FixedLengthStream` 首块魔数校验**：
+   - `POST /api/v1/files` 严禁使用 `req.formData()` 或 `req.arrayBuffer()` 缓冲整包！前端必须通过 `XHR.send(file)` 直接发送原始二进制（元数据走 Header `X-Form-Slug`、`X-Field-Id`、`X-File-Name`）。
+   - Worker 先核查 `collection_config` 处于开放期及 `Content-Length` 在 `1 ~ 20,000,000` 字节之间；随后读取流首块前 16 字节校验真实魔数（PDF `%PDF-`、PNG `89 50 4E 47 0D 0A 1A 0A`、JPEG `FF D8 FF`、WebP `RIFF....WEBP`），通过 `new FixedLengthStream(contentLength)` 将已读首块与剩余流直通写入 `env.FILES_BUCKET.put()`。
+   - **严禁审查图片像素宽高或拦截 64KB EXIF 大图**（防止企业手机拍营业执照被误杀 `415`）；公开端 `/api/v1/*` **严禁暴露任何文件读取路由**（彻底杜绝 CVE-2026-111646 类遍历漏洞）。
 
-## 三、开发推进步骤（采用 TDD 与里程碑自检）
+4. **【必改契约 2】多对多附件关联表 `submission_files` + `env.DB.batch()` 原子幂等提交**：
+   - 数据库建 `collection_config`、`submissions`、`files`、`submission_files(submission_seq, file_id, ordinal)` 四张表（严禁在 `files` 表用单外键绑定答卷，确保 72h 快照重报复用 `fileId` 时不夺走原记录附件）。
+   - `POST /api/v1/form/:slug/submit` 必须先计算请求原文 SHA-256 `payload_hash` 并查询 `Idempotency-Key`：同键同哈希（即使已停收）直接幂等返回 `200` 原回执；同键异哈希返回 `409`。新键通过 `env.DB.batch()` 在同一事务内插入 `submissions` 与 `submission_files`（若 `fileId` 不存在或 `field_id` 不匹配，使子查询返回 `NULL` 触发 `NOT NULL` 约束回滚整批）。
 
-请不要只输出伪代码或省略实现，按以下 4 个阶段完整编写所有源码并逐步运行命令自检：
+5. **【必改契约 3】Cloudflare D1 专属 SQL 铁律（防线上报错）**：
+   - **批量状态更新与批量查附件**：一律使用 `SELECT value FROM json_each(?)`，绝不拼接动态数量的 `(?,?,...)`（避开 D1 单语句 100 绑定变量上限）。
+   - **中文关键词搜索**：一律使用 `instr(answers_json, ?) > 0`，绝不使用 `LIKE '%...%'`（避开 D1 `LIKE` 50 字节约 16 汉字崩溃上限）。
+   - **分页查询**：先分页查 `submissions` 主表，再用 `json_each` 查本页关联附件并在内存拼装，绝不 `LEFT JOIN submission_files` 后直接 `LIMIT`。
 
-### 阶段 1：工程初始化、共享契约与核心测试先行
-1. 初始化 `package.json`、`tsconfig.json`、`vite.config.ts`、`wrangler.jsonc` 及 `.dev.vars.example`。
-2. 实现 `shared/schema-types.ts`、`shared/template.ts`、`shared/validator.ts` 与 `worker/src/utils/magic-bytes.ts`。
-3. 编写单元测试覆盖：Zod 同构校验（必填、数值精度与上下限、选项合法性）、PDF/PNG/JPEG/WebP 魔数识别与伪造后缀拦截、Excel 防公式注入文本净化逻辑。
+6. **【必改契约 4】微信双上传按钮 + 默认全空白 + 防幽灵草稿**：
+   - 打开 `/f/:slug`（含首次进入、提交后刷新、`pageshow.persisted` 后退返回）所有输入框和附件列表初始必须**全空白**；仅在顶部显示提示条供用户手动点击恢复 24h 草稿或调出 72h 快照修改重报（一旦用户修改任何字段或附件，立即作废旧 `Idempotency-Key`；提交成功瞬间必须 `cancel()` 未触发的 500ms 草稿防抖定时器）。
+   - 当 `file` 字段同时支持 `image` 和 `pdf` 时，前端必须并排渲染**“上传图片”**（`accept="image/*"`，保留 iOS HEIC 自动转码）与**“上传 PDF / 文件”**（`accept=".pdf,application/pdf"`）两个独立按钮；XHR 进度 100% 不代表完成，必须收到 HTTP `201` 拿到 `fileId` 后才允许点击总提交。
 
-### 阶段 2：Hono Worker 后端与 D1/R2 路由完整实现
-1. 编写 `migrations/0001_init.sql` 并通过本地 Wrangler/Miniflare 或 SQLite 验证语法。
-2. 完整实现 `worker/src/middleware/access.ts`、`routes/public.ts`、`routes/admin.ts` 与 `worker/src/index.ts`。
-3. 编写接口集成测试，重点验证：
-   - 相同 `Idempotency-Key` 重试只写 1 行并返回相同 `receipt`；
-   - 收集开关关闭（`is_open = 0`）或已过 `closes_at` 时上传附件和提交均返回 `410`；
-   - 回收站状态切换与孤儿文件清理逻辑正确；
-   - 未授权请求访问 `/admin/api/*` 被 `401/403` 拒绝。
+7. **【必改契约 5】只读管理台 + 单文件双 Sheet Excel + `ZipPassThrough` 免压缩分包**：
+   - `/admin` 复刻 SurveyKing（卷王）投放二维码面板、实时扁平汇总大表、右侧详情抽屉（图片 `<img>` 预览、PDF 下载查看，管理员在回收站内也可正常查验附件）、回收站软删除与恢复、48h 孤儿文件一键清理；**后台严格只读，严禁提供编辑企业答卷单元格的接口或 UI**。
+   - **Excel 导出**：始终导出为**单个** `.xlsx` 文件（严禁按 1000 行拆成多个 Excel 文件）！含两个工作表：**Sheet 1 `数据汇总`**（扁平一企一行，文本/前导零/长编码强制写字符串，以 `=+-@` 开头字符串纯文本写入防公式注入，仅 `number` 题写数值类型）；**Sheet 2 `附件索引`**（每附件独占一行，含可点击绝对下载链接与 URL 文本）。
+   - **ZIP 打包**：使用 `fflate` 的 `ZipPassThrough`（零压缩直通），归档文件名格式 `{三位序号}_{行内附件序号}_{净化后主标识}_{净化后原文件名}`（过滤 `/ \ : * ? " < > |` 控制字符），总大小超 `250 MB` 时自动按每卷 `<= 250 MB` 分包下载。
 
-### 阶段 3：企业扫码填报前端（`src/fill/`）
-1. 实现适配手机微信竖屏（字号 >= 16px 防 iOS 自动缩放，触控区 >= 44px）与桌面端浏览器的填报界面。
-2. 严格落实“打开默认全空白”、500ms 防抖 24h 草稿手动恢复条、72h 快照重报条（自动带 `previousReceipt`）、`URL.createObjectURL` 本地附件预览、提交失败平滑滚动定位首错、弱网超时原 `Idempotency-Key` 重试交互。
+8. **【必改契约 6】Access 单管理员零绕过鉴权 + 安全头 + Rate Limit**：
+   - `/admin/api/*` 使用 `@hono/cloudflare-access` 或 `jose` 校验 `Cf-Access-Jwt-Assertion`（核验 RS256 签名、`iss`、`aud`、`exp` 及 `payload.email.toLowerCase() === env.ADMIN_EMAIL.toLowerCase()`），写操作核验同源 `Origin`。
+   - **生产源码中严禁出现 `DEV_BYPASS_ACCESS` 等任何环境变量绕过开关**（单元测试通过注入合法测试密钥对生成的测试 JWT 或 Hono 子路由测试桩验证）；未配置 Access 变量时严格 Fail-Closed 返回 `401/403`。
+   - 所有附件响应必带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`、`Cache-Control: private, no-store`。
 
-### 阶段 4：卷王式管理后台与本地 Excel/ZIP 导出（`src/admin/`）
-1. 实现二维码投放控制面板（一键停收/开收、截止时间设置、本地生成高清二维码 PNG 下载与直链复制）。
-2. 实现实时扁平在线汇总大表（含“有效数据”与“回收站”双 Tab、关键词检索、列显隐配置、点击行展开右侧详情抽屉并内嵌预览 PDF 与图片）。
-3. 实现 `ExcelJS` 导出模块（前导零保留、以 `=+-@` 开头字符串强制纯文本防公式注入、数值列写数字类型、附件列附管理员预览链接）与 `fflate` 附件标准化重命名打包模块（格式 `{3位序号}_{主标识字段}_{字段名}_{原文件名}`，超 300MB 支持按 50 条分卷下载）。
-4. 执行完整构建与检查：`npm run typecheck`、`npm test`、`npm run build`，确保零报错，最后输出一份简明的《本地联调、Cloudflare 首次开通（D1/R2/Access）与真实模板替换指南》。
+## 二、分阶段 TDD 执行流程（请完整编写全部代码，禁止省略或留 TODO）
 
-现在请开始第 1 阶段的工作，先检查环境并创建完整的工程文件。
+1. **阶段 1（契约与工具测试先行）**：初始化工程配置（`package.json`、`tsconfig.json`、`vite.config.ts`、`wrangler.jsonc`），实现 `shared/*`、`stream-upload.ts`、`receipt.ts`，用 `vitest` 测试魔数嗅探（含首块跨 chunk 边界与伪造后缀拒绝）、Zod 同构校验、ZIP 文件名净化与 Excel 单元格防公式注入逻辑。
+2. **阶段 2（D1 迁移与 Hono 后端）**：编写 `migrations/0001_init.sql` 及 `worker/src/*` 全部中间件和路由。编写后端集成测试验证：流式上传、同键幂等（含停收后取回原回执与同键异文 `409`）、72h 重报复用 `fileId` 多对多共享及软删隔离、150 条记录 `json_each` 批量移入回收站、25 汉字 `instr` 搜索、Access 鉴权拦截。
+3. **阶段 3（扫码填报前端 `src/fill/`）**：完成移动/桌面自适应填报页、双按钮上传卡片、草稿/快照双提示条与防抖取消机制、回执页。
+4. **阶段 4（类卷王管理后台 `src/admin/` 与 CI 交付）**：完成投放面板、扁平汇总表、详情抽屉、回收站、双 Sheet `ExcelJS` 导出、`ZipPassThrough` 分包下载及 `.github/workflows/deploy.yml`。最后实跑 `npm run typecheck`、`npm test`、`npm run build` 确保全部绿灯通过，并输出简明的《Cloudflare 首次开通（D1/R2/Access/RateLimit）与正式模板替换说明》。
+
+现在请立即开始阶段 1 的编码与测试。
 ```

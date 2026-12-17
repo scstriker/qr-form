@@ -2,9 +2,9 @@ import { Hono } from 'hono';
 import type { FormTemplate } from '../../shared/schema-types';
 import { FORM_TEMPLATE } from '../../shared/template';
 import { requireAdminAccess } from './middleware/access';
-import { createAdminRoutes } from './routes/admin';
+import { cleanupOrphanFiles, createAdminRoutes } from './routes/admin';
 import { createPublicRoutes } from './routes/public';
-import type { Env } from './types';
+import type { AppExecutionContext, AppScheduledController, Env } from './types';
 
 export type { Env } from './types';
 
@@ -46,8 +46,17 @@ export function createApp(template: FormTemplate = FORM_TEMPLATE): Hono<{ Bindin
   return app;
 }
 
+export async function scheduled(
+  _controller: AppScheduledController,
+  env: Env,
+  ctx: AppExecutionContext,
+): Promise<void> {
+  ctx.waitUntil(cleanupOrphanFiles(env));
+}
+
 const app = createApp();
 
 export default {
   fetch: app.fetch,
+  scheduled,
 };

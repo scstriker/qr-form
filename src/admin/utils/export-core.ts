@@ -1,8 +1,5 @@
-import { Zip, ZipPassThrough } from 'fflate';
 import type {
   AdminSubmissionRow,
-  FieldSchema,
-  FormTemplate,
   SubmissionAttachmentItem,
 } from '../../../shared/schema-types';
 
@@ -12,6 +9,84 @@ export const ZIP_EOCD_OVERHEAD_BYTES = 22;
 export const ZIP_MAX_VOLUME_BYTES = 250_000_000;
 export const SUMMARY_SHEET_NAME = '数据汇总' as const;
 export const ATTACHMENT_SHEET_NAME = '附件索引' as const;
+
+export const WHOLE_EXCEL_FILENAME = '高端医疗装备产品征集表-整机侧.xlsx' as const;
+export const PART_EXCEL_FILENAME = '高端医疗装备产品征集表-部件侧.xlsx' as const;
+
+export type MedicalEnterpriseType = 'whole' | 'part';
+
+export const MEDICAL_TECH_KEYS = [
+  'techItem',
+  'indicator',
+  'intl',
+  'domestic',
+  'goal2030',
+  'goal2035',
+  'evidence',
+] as const;
+
+export type MedicalTechFieldKey = (typeof MEDICAL_TECH_KEYS)[number];
+
+/**
+ * 原表第 2 行已核实的 7 项技术内容精确列头常量（整机侧与部件侧完全一致，含精确换行符 `\n`）
+ */
+export const MEDICAL_TECH_COLUMNS = [
+  '主要产品/技术',
+  '指标名称\n（参数必须是核心技术指标）',
+  '国际当前\n先进指标水平\n（国家+机构，产品）\n必须是企业的产品，有型号，已备案',
+  '国内当前指标水平\n（机构，产品/样机）',
+  '阶段性目标（2030）',
+  '最终目标（2035）',
+  '证明材料\n（链接，截图）',
+] as const;
+
+export const WHOLE_SUMMARY_COLUMNS = [
+  '提交编号',
+  '回执号',
+  '提交时间（北京时间）',
+  '企业名称',
+  '填报人姓名',
+  '手机号',
+  '产品名称',
+  '产品类型',
+  '所属环节',
+  ...MEDICAL_TECH_COLUMNS,
+] as const;
+
+export const PART_SUMMARY_COLUMNS = [
+  '提交编号',
+  '回执号',
+  '提交时间（北京时间）',
+  '企业名称',
+  '填报人姓名',
+  '手机号',
+  '产品名称',
+  '所属环节',
+  '配套整机',
+  ...MEDICAL_TECH_COLUMNS,
+] as const;
+
+export const MEDICAL_ATTACHMENT_COLUMNS = [
+  '提交编号',
+  '回执号',
+  '企业名称',
+  '产品名称',
+  '文件名（点击下载）',
+  '文件类型',
+  '文件大小（KB）',
+  '下载链接',
+] as const;
+
+export type MedicalAttachmentSheetColumns = [
+  '提交编号',
+  '回执号',
+  '企业名称',
+  '产品名称',
+  '文件名（点击下载）',
+  '文件类型',
+  '文件大小（KB）',
+  '下载链接',
+];
 
 const BEIJING_UTC_OFFSET_MS = 8 * 3600 * 1000;
 const EPOCH_SECONDS_THRESHOLD = 1e11;
@@ -31,6 +106,94 @@ export interface SummaryCellDescriptor {
   kind: 'number' | 'string';
   value: ExcelCellValue;
   wrapText?: boolean;
+}
+
+export interface MedicalSummarySheetRow {
+  seq: number;
+  receipt: string;
+  submittedAt: string;
+  enterpriseName: string;
+  contactName: string;
+  phone: string;
+  productName: string;
+  values: ExcelCellValue[];
+  cells: SummaryCellDescriptor[];
+}
+
+export interface MedicalAttachmentIndexRow {
+  seq: number;
+  receipt: string;
+  enterpriseName: string;
+  productName: string;
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sizeKB: number;
+  downloadUrl: string;
+  values: [number, string, string, string, string, string, number, string];
+}
+
+export interface MedicalWorkbookModel {
+  side: MedicalEnterpriseType;
+  fileName: typeof WHOLE_EXCEL_FILENAME | typeof PART_EXCEL_FILENAME;
+  submissionCount: number;
+  summarySheet: {
+    name: typeof SUMMARY_SHEET_NAME;
+    columns: string[];
+    rows: MedicalSummarySheetRow[];
+  };
+  attachmentSheet: {
+    name: typeof ATTACHMENT_SHEET_NAME;
+    columns: MedicalAttachmentSheetColumns;
+    rows: MedicalAttachmentIndexRow[];
+  };
+}
+
+export interface BuildMedicalWorkbookOptions {
+  /** 默认为 false（自动过滤 status === 'deleted'）；导出回收站视图时可显式传 true */
+  includeDeleted?: boolean;
+}
+
+export interface MedicalZipArchiveEntry {
+  archiveName: string;
+  seq: number;
+  receipt: string;
+  attachmentIndex: number;
+  enterpriseName: string;
+  fileId: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface BuildMedicalZipEntriesOptions {
+  side?: 'all' | MedicalEnterpriseType;
+  includeDeleted?: boolean;
+  /** 若为 true，严格只打包 answers.enterpriseType 为 'whole' | 'part' 的医疗装备记录 */
+  onlyMedical?: boolean;
+}
+
+// Structural types kept locally for v2.1 compatibility without coupling to shared/template symbols
+export interface LegacyFieldOptionLike {
+  label: string;
+  value: string;
+}
+
+export interface LegacyFieldSchemaLike {
+  id: string;
+  label: string;
+  type: string;
+  excelColumn: string;
+  options?: readonly LegacyFieldOptionLike[];
+  isPrimaryLabel?: boolean;
+}
+
+export interface LegacyTemplateLike {
+  templateId?: string;
+  defaultSlug?: string;
+  title?: string;
+  fields: readonly LegacyFieldSchemaLike[];
 }
 
 export interface SummarySheetRow {
@@ -155,7 +318,26 @@ function sliceSafeUtf16(str: string, maxChars: number): string {
 }
 
 function utf8ByteLength(str: string): number {
-  return new TextEncoder().encode(str).byteLength;
+  let bytes = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 /**
@@ -224,13 +406,614 @@ export function formatBeijingDateCompact(input?: string | number | Date): string
   return formatBeijingTime(Date.now()).slice(0, 10).replace(/-/g, '');
 }
 
-function getActiveSortedRows(rows: readonly AdminSubmissionRow[]): AdminSubmissionRow[] {
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+export function parseMedicalEnterpriseType(
+  answers: unknown,
+): MedicalEnterpriseType | null {
+  if (!isPlainRecord(answers)) return null;
+  const raw = answers.enterpriseType;
+  if (raw === 'whole' || raw === 'part') {
+    return raw;
+  }
+  return null;
+}
+
+function pickRecordString(
+  record: Record<string, unknown> | null | undefined,
+  candidateKeys: readonly string[],
+): string {
+  if (!record) return '';
+  for (const key of candidateKeys) {
+    const val = record[key];
+    if (typeof val === 'string') {
+      return val;
+    }
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return String(val);
+    }
+  }
+  return '';
+}
+
+function extractEnterpriseNameRaw(answers: Record<string, unknown>): string {
+  // 标准入库键为 'enterprise'（shared/validator.ts 严格要求，拒绝多余键），向后兼容别名仅作降级兜底
+  return pickRecordString(answers, ['enterprise', 'enterpriseName', 'companyName']);
+}
+
+function extractContactNameRaw(answers: Record<string, unknown>): string {
+  return pickRecordString(answers, [
+    'contactName',
+    'reporterName',
+    'submitterName',
+    'fillerName',
+    'applicantName',
+    'name',
+  ]);
+}
+
+function extractPhoneRaw(answers: Record<string, unknown>): string {
+  return pickRecordString(answers, [
+    'phone',
+    'contactPhone',
+    'mobile',
+    'phoneNumber',
+    'tel',
+  ]);
+}
+
+function extractProductNameRaw(answers: Record<string, unknown>): string {
+  return pickRecordString(answers, ['productName']);
+}
+
+function extractProductTypeRaw(answers: Record<string, unknown>): string {
+  return pickRecordString(answers, ['productType', 'wholeProductType']);
+}
+
+function extractCategoryRaw(record: Record<string, unknown>): string {
+  return pickRecordString(record, ['category', 'partCategory', 'linkCategory']);
+}
+
+function extractSupportingMachineRaw(answers: Record<string, unknown>): string {
+  return pickRecordString(answers, ['supportingMachine', 'targetMachine', 'hostMachine']);
+}
+
+function buildTechCellDescriptors(
+  techObj: Record<string, unknown> | null,
+): SummaryCellDescriptor[] {
+  return MEDICAL_TECH_KEYS.map((techKey, idx) => {
+    const column = MEDICAL_TECH_COLUMNS[idx]!;
+    const rawVal = techObj ? pickRecordString(techObj, [techKey]) : '';
+    return {
+      key: techKey,
+      column,
+      kind: 'string',
+      value: sanitizeExcelText(rawVal),
+      wrapText: true,
+    };
+  });
+}
+
+function getSortedSubmissionRows(
+  rows: readonly AdminSubmissionRow[],
+  includeDeleted = false,
+): AdminSubmissionRow[] {
   return rows
-    .filter((row) => row.status !== 'deleted')
+    .filter((row) => includeDeleted || row.status !== 'deleted')
     .map((row, index) => ({ row, index }))
     .sort((a, b) => a.row.seq - b.row.seq || a.index - b.index)
     .map((item) => item.row);
 }
+
+function sortAttachmentsByOrdinal(
+  files: readonly SubmissionAttachmentItem[] | undefined,
+): SubmissionAttachmentItem[] {
+  if (!files || files.length === 0) return [];
+  return files
+    .map((file, index) => ({ file, index }))
+    .sort((a, b) => a.file.ordinal - b.file.ordinal || a.index - b.index)
+    .map((item) => item.file);
+}
+
+function formatSizeKB(sizeBytes: number): number {
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return 0;
+  const kb = Math.round((sizeBytes / 1024) * 100) / 100;
+  return kb > 0 ? kb : 0.01;
+}
+
+/**
+ * 构建高端医疗装备征集独立双表工作簿模型（`side === 'whole'` 整机侧 / `side === 'part'` 部件侧）：
+ * - 整机侧：仅纳入 `answers.enterpriseType === 'whole'` 记录，先写 1 行整机自身，再按 `subforms` 顺序逐行展开配套部件，逐行重复提交与产品信息，零合并单元格；附件索引仅含整机侧关联附件且每份附件仅 1 行。
+ * - 部件侧：仅纳入 `answers.enterpriseType === 'part'` 独立部件记录（绝不混入整机配套 `subforms`），每份答卷 1 行；附件索引仅含独立部件侧关联附件。
+ * - 自动忽略无 `enterpriseType` 的旧版 v2.1 历史演示记录。
+ */
+export function buildMedicalWorkbookModel(
+  side: MedicalEnterpriseType,
+  rows: readonly AdminSubmissionRow[],
+  originUrl: string,
+  options?: BuildMedicalWorkbookOptions,
+): MedicalWorkbookModel {
+  const normalizedOrigin = (originUrl ?? '').trim().replace(/\/+$/, '');
+  const sortedRows = getSortedSubmissionRows(rows, options?.includeDeleted ?? false);
+  const qualifyingRows = sortedRows.filter(
+    (row) => parseMedicalEnterpriseType(row.answers) === side,
+  );
+
+  const summaryColumns: string[] =
+    side === 'whole' ? [...WHOLE_SUMMARY_COLUMNS] : [...PART_SUMMARY_COLUMNS];
+
+  const attachmentColumns: MedicalAttachmentSheetColumns = [
+    ...MEDICAL_ATTACHMENT_COLUMNS,
+  ];
+
+  const summaryRows: MedicalSummarySheetRow[] = [];
+  const attachmentRows: MedicalAttachmentIndexRow[] = [];
+
+  for (const row of qualifyingRows) {
+    const answers = isPlainRecord(row.answers) ? row.answers : {};
+    const seq = Math.trunc(row.seq);
+    const receipt = sanitizeExcelText(row.receipt ?? '');
+    const submittedAt = sanitizeExcelText(formatBeijingTime(row.submittedAt));
+    const enterpriseName = sanitizeExcelText(extractEnterpriseNameRaw(answers));
+    const contactName = sanitizeExcelText(extractContactNameRaw(answers));
+    const phone = sanitizeExcelText(extractPhoneRaw(answers));
+    const productName = sanitizeExcelText(extractProductNameRaw(answers));
+
+    if (side === 'whole') {
+      const productType = sanitizeExcelText(extractProductTypeRaw(answers));
+      const wholeTechRecord = isPlainRecord(answers.whole) ? answers.whole : answers;
+
+      const buildWholeLine = (
+        linkCategoryText: string,
+        techSource: Record<string, unknown> | null,
+      ): MedicalSummarySheetRow => {
+        const baseCells: SummaryCellDescriptor[] = [
+          { key: 'seq', column: '提交编号', kind: 'number', value: seq },
+          { key: 'receipt', column: '回执号', kind: 'string', value: receipt },
+          {
+            key: 'submittedAt',
+            column: '提交时间（北京时间）',
+            kind: 'string',
+            value: submittedAt,
+          },
+          {
+            key: 'enterprise',
+            column: '企业名称',
+            kind: 'string',
+            value: enterpriseName,
+            wrapText: true,
+          },
+          { key: 'contactName', column: '填报人姓名', kind: 'string', value: contactName },
+          { key: 'phone', column: '手机号', kind: 'string', value: phone },
+          {
+            key: 'productName',
+            column: '产品名称',
+            kind: 'string',
+            value: productName,
+            wrapText: true,
+          },
+          { key: 'productType', column: '产品类型', kind: 'string', value: productType },
+          {
+            key: 'category',
+            column: '所属环节',
+            kind: 'string',
+            value: sanitizeExcelText(linkCategoryText),
+          },
+          ...buildTechCellDescriptors(techSource),
+        ];
+
+        return {
+          seq,
+          receipt,
+          submittedAt,
+          enterpriseName,
+          contactName,
+          phone,
+          productName,
+          values: baseCells.map((c) => c.value),
+          cells: baseCells,
+        };
+      };
+
+      // 1. 先写 1 行整机自身（所属环节 = '整机'）
+      summaryRows.push(buildWholeLine('整机', wholeTechRecord));
+
+      // 2. 再按 answers.subforms 数组添加顺序为每个配套部件各写 1 行（逐行重复公共信息，不合并单元格）
+      if (Array.isArray(answers.subforms)) {
+        for (const rawSub of answers.subforms) {
+          if (!isPlainRecord(rawSub)) continue;
+          const subCategory = extractCategoryRaw(rawSub);
+          summaryRows.push(buildWholeLine(subCategory, rawSub));
+        }
+      }
+    } else {
+      // side === 'part'：每份独立部件答卷严格占 1 行
+      const category = sanitizeExcelText(extractCategoryRaw(answers));
+      const supportingMachine = sanitizeExcelText(extractSupportingMachineRaw(answers));
+      const partTechRecord = isPlainRecord(answers.part) ? answers.part : answers;
+
+      const cells: SummaryCellDescriptor[] = [
+        { key: 'seq', column: '提交编号', kind: 'number', value: seq },
+        { key: 'receipt', column: '回执号', kind: 'string', value: receipt },
+        {
+          key: 'submittedAt',
+          column: '提交时间（北京时间）',
+          kind: 'string',
+          value: submittedAt,
+        },
+        {
+          key: 'enterprise',
+          column: '企业名称',
+          kind: 'string',
+          value: enterpriseName,
+          wrapText: true,
+        },
+        { key: 'contactName', column: '填报人姓名', kind: 'string', value: contactName },
+        { key: 'phone', column: '手机号', kind: 'string', value: phone },
+        {
+          key: 'productName',
+          column: '产品名称',
+          kind: 'string',
+          value: productName,
+          wrapText: true,
+        },
+        { key: 'category', column: '所属环节', kind: 'string', value: category },
+        {
+          key: 'supportingMachine',
+          column: '配套整机',
+          kind: 'string',
+          value: supportingMachine,
+          wrapText: true,
+        },
+        ...buildTechCellDescriptors(partTechRecord),
+      ];
+
+      summaryRows.push({
+        seq,
+        receipt,
+        submittedAt,
+        enterpriseName,
+        contactName,
+        phone,
+        productName,
+        values: cells.map((c) => c.value),
+        cells,
+      });
+    }
+
+    // Sheet 2 ('附件索引')：仅含本侧本批答卷关联的附件，每份附件只占 1 行
+    const sortedFiles = sortAttachmentsByOrdinal(row.files);
+    for (const file of sortedFiles) {
+      const fileName = sanitizeExcelText(
+        file.originalName && file.originalName.trim().length > 0 ? file.originalName : '未命名.zip',
+      );
+      const mimeType = sanitizeExcelText(file.mimeType || 'application/zip');
+      const sizeKB = formatSizeKB(file.sizeBytes);
+      const cleanFileId = (file.fileId ?? '').replace(OOXML_ILLEGAL_CTRL_RE, '').trim();
+      const downloadUrl = `${normalizedOrigin}/admin/api/v1/files/${encodeURIComponent(cleanFileId)}?download=1`;
+
+      attachmentRows.push({
+        seq,
+        receipt,
+        enterpriseName,
+        productName,
+        fileId: file.fileId,
+        fileName,
+        mimeType,
+        sizeBytes: file.sizeBytes,
+        sizeKB,
+        downloadUrl,
+        values: [
+          seq,
+          receipt,
+          enterpriseName,
+          productName,
+          fileName,
+          mimeType,
+          sizeKB,
+          downloadUrl,
+        ],
+      });
+    }
+  }
+
+  return {
+    side,
+    fileName: side === 'whole' ? WHOLE_EXCEL_FILENAME : PART_EXCEL_FILENAME,
+    submissionCount: qualifyingRows.length,
+    summarySheet: {
+      name: SUMMARY_SHEET_NAME,
+      columns: summaryColumns,
+      rows: summaryRows,
+    },
+    attachmentSheet: {
+      name: ATTACHMENT_SHEET_NAME,
+      columns: attachmentColumns,
+      rows: attachmentRows,
+    },
+  };
+}
+
+export function buildWholeWorkbookModel(
+  rows: readonly AdminSubmissionRow[],
+  originUrl: string,
+  options?: BuildMedicalWorkbookOptions,
+): MedicalWorkbookModel {
+  return buildMedicalWorkbookModel('whole', rows, originUrl, options);
+}
+
+export function buildPartWorkbookModel(
+  rows: readonly AdminSubmissionRow[],
+  originUrl: string,
+  options?: BuildMedicalWorkbookOptions,
+): MedicalWorkbookModel {
+  return buildMedicalWorkbookModel('part', rows, originUrl, options);
+}
+
+function splitNameAndExtension(name: string): { stem: string; ext: string } {
+  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})$/.exec(name);
+  if (!match || match[1] === undefined || match[2] === undefined || match[1].length === 0) {
+    return { stem: name, ext: '' };
+  }
+  return { stem: match[1], ext: match[2] };
+}
+
+export function sanitizeArchiveSegment(input: string, maxChars = 100): string {
+  if (maxChars <= 0) return '未命名';
+  const raw = input == null ? '' : stripUnpairedSurrogates(String(input));
+
+  let cleaned = raw
+    .replace(ARCHIVE_ILLEGAL_CHARS_RE, '_')
+    .replace(/\.{2,}/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._\s]+|[._\s]+$/g, '');
+
+  if (cleaned.length === 0) return '未命名';
+
+  const { stem: initialStem, ext } = splitNameAndExtension(cleaned);
+  let stem = initialStem.replace(/[._\s]+$/g, '');
+  if (stem.length === 0) {
+    stem = '未命名';
+  }
+  if (WINDOWS_RESERVED_BASENAME_RE.test(stem)) {
+    stem = `${stem}_文件`;
+  }
+
+  cleaned = `${stem}${ext}`;
+
+  if (cleaned.length > maxChars) {
+    if (ext.length > 0 && maxChars > ext.length + 1) {
+      const maxStemLen = maxChars - ext.length;
+      const truncatedStem = sliceSafeUtf16(stem, maxStemLen).replace(/[._\s]+$/g, '');
+      cleaned = `${truncatedStem.length > 0 ? truncatedStem : sliceSafeUtf16('未命名', maxStemLen)}${ext}`;
+    } else {
+      cleaned = sliceSafeUtf16(cleaned, maxChars).replace(/[._\s]+$/g, '');
+    }
+  }
+
+  const { stem: finalStem } = splitNameAndExtension(cleaned);
+  if (cleaned.length === 0 || WINDOWS_RESERVED_BASENAME_RE.test(finalStem)) {
+    return '未命名';
+  }
+
+  return cleaned;
+}
+
+export function deduplicateArchiveName(
+  candidateName: string,
+  usedNamesLower: Set<string>,
+): string {
+  const lower = candidateName.toLowerCase();
+  if (!usedNamesLower.has(lower)) {
+    usedNamesLower.add(lower);
+    return candidateName;
+  }
+
+  const { stem, ext } = splitNameAndExtension(candidateName);
+  let counter = 2;
+  while (true) {
+    const nextCandidate = `${stem}_(${counter})${ext}`;
+    const nextLower = nextCandidate.toLowerCase();
+    if (!usedNamesLower.has(nextLower)) {
+      usedNamesLower.add(nextLower);
+      return nextCandidate;
+    }
+    counter += 1;
+  }
+}
+
+/**
+ * 构建高端医疗装备原始附件（如企业上传的 `.zip`）归档条目清单：
+ * - 单附件答卷命名为 `{至少3位补零提交编号}_{净化后企业名称}_{净化后原文件名}`（如 `001_企业甲_证明材料.zip`）
+ * - 同一提交编号存在多份附件时带序号 `${seqPrefix}_${idx + 1}_${sanitizedEnterprise}_${sanitizedOriginal}`，并执行大小写不敏感去重
+ * - 严格保留企业上传的原始 `.zip` 文件名与字节流，绝不展开包内条目
+ */
+export function buildMedicalZipArchiveEntries(
+  rows: readonly AdminSubmissionRow[],
+  options?: BuildMedicalZipEntriesOptions,
+): MedicalZipArchiveEntry[] {
+  const sortedRows = getSortedSubmissionRows(rows, options?.includeDeleted ?? false);
+  const sideFilter = options?.side ?? 'all';
+  const hasAnyMedicalRow = sortedRows.some(
+    (row) => parseMedicalEnterpriseType(row.answers) !== null,
+  );
+  const enforceMedical = options?.onlyMedical ?? hasAnyMedicalRow;
+
+  const filteredRows = sortedRows.filter((row) => {
+    const side = parseMedicalEnterpriseType(row.answers);
+    if (sideFilter === 'whole') return side === 'whole';
+    if (sideFilter === 'part') return side === 'part';
+    if (enforceMedical) return side === 'whole' || side === 'part';
+    return true;
+  });
+
+  const usedArchiveNamesLower = new Set<string>();
+  const entries: MedicalZipArchiveEntry[] = [];
+
+  for (const row of filteredRows) {
+    const sortedFiles = sortAttachmentsByOrdinal(row.files);
+    if (sortedFiles.length === 0) continue;
+
+    const answers = isPlainRecord(row.answers) ? row.answers : {};
+    const seq = Math.trunc(row.seq);
+    const seqPrefix = String(Math.max(0, seq)).padStart(3, '0');
+    const sanitizedEnterprise = sanitizeArchiveSegment(extractEnterpriseNameRaw(answers), 60);
+    const multiInSameRow = sortedFiles.length > 1;
+
+    sortedFiles.forEach((file, idx) => {
+      const attachmentIndex = idx + 1;
+      const sanitizedOriginal = sanitizeArchiveSegment(file.originalName, 120);
+      const rawCandidate = multiInSameRow
+        ? `${seqPrefix}_${attachmentIndex}_${sanitizedEnterprise}_${sanitizedOriginal}`
+        : `${seqPrefix}_${sanitizedEnterprise}_${sanitizedOriginal}`;
+      const archiveName = deduplicateArchiveName(rawCandidate, usedArchiveNamesLower);
+
+      entries.push({
+        archiveName,
+        seq,
+        receipt: row.receipt,
+        attachmentIndex,
+        enterpriseName: sanitizedEnterprise,
+        fileId: file.fileId,
+        originalName: file.originalName,
+        mimeType: file.mimeType,
+        sizeBytes: Math.max(0, Number.isFinite(file.sizeBytes) ? Math.trunc(file.sizeBytes) : 0),
+      });
+    });
+  }
+
+  return entries;
+}
+
+export function formatZipVolumeFileName(
+  slug: string,
+  dateCompact: string,
+  volumeIndex: number,
+  totalVolumes: number,
+): string {
+  const safeSlug = sanitizeArchiveSegment(slug || 'form', 60);
+  const safeDate = formatBeijingDateCompact(dateCompact);
+  if (totalVolumes <= 1) {
+    return `${safeSlug}_附件汇总_${safeDate}.zip`;
+  }
+  return `${safeSlug}_附件汇总_${safeDate}_第${volumeIndex}卷共${totalVolumes}卷.zip`;
+}
+
+function estimateZipEntryFootprint(entry: ZipVolumeEntryInput): number {
+  const payloadBytes = Math.max(
+    0,
+    Number.isFinite(entry.sizeBytes) ? Math.trunc(entry.sizeBytes) : 0,
+  );
+  const nameBytes = entry.archiveName ? utf8ByteLength(entry.archiveName) : 18;
+  const headerOverhead = Math.max(ZIP_ENTRY_OVERHEAD_BYTES, 92 + 2 * nameBytes);
+  return payloadBytes + headerOverhead;
+}
+
+export function planZipVolumes<T extends ZipVolumeEntryInput = ZipArchiveEntry>(
+  entries: readonly T[],
+  maxVolumeBytes = ZIP_MAX_VOLUME_BYTES,
+  options?: PlanZipVolumesOptions,
+): ZipVolumePlan<T>[] {
+  if (entries.length === 0) return [];
+  const cap = Math.max(1024, Math.trunc(maxVolumeBytes));
+
+  const buckets: { entries: T[]; estimatedBytes: number; rawPayloadBytes: number }[] = [];
+  let current: { entries: T[]; estimatedBytes: number; rawPayloadBytes: number } | null = null;
+
+  for (const entry of entries) {
+    const footprint = estimateZipEntryFootprint(entry);
+    const rawBytes = Math.max(0, Number.isFinite(entry.sizeBytes) ? Math.trunc(entry.sizeBytes) : 0);
+
+    if (!current || (current.entries.length > 0 && current.estimatedBytes + footprint > cap)) {
+      current = {
+        entries: [entry],
+        estimatedBytes: ZIP_EOCD_OVERHEAD_BYTES + footprint,
+        rawPayloadBytes: rawBytes,
+      };
+      buckets.push(current);
+    } else {
+      current.entries.push(entry);
+      current.estimatedBytes += footprint;
+      current.rawPayloadBytes += rawBytes;
+    }
+  }
+
+  const totalVolumes = buckets.length;
+  const slug = options?.slug ?? '高端医疗装备产品征集';
+  const dateCompact = formatBeijingDateCompact(options?.date);
+
+  return buckets.map((bucket, idx) => ({
+    volumeIndex: idx + 1,
+    totalVolumes,
+    fileName: formatZipVolumeFileName(slug, dateCompact, idx + 1, totalVolumes),
+    entries: bucket.entries,
+    estimatedBytes: bucket.estimatedBytes,
+    rawPayloadBytes: bucket.rawPayloadBytes,
+  }));
+}
+
+/**
+ * Streams files into a single ZIP archive using dynamically imported `fflate`'s `ZipPassThrough`
+ * (STORE / compression method 0), preserving uploaded `.zip` containers intact without re-compression.
+ */
+export async function createPassThroughZipBytes(
+  files: readonly PassThroughZipInputFile[],
+): Promise<Uint8Array> {
+  const { Zip, ZipPassThrough } = await import('fflate');
+
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let totalLength = 0;
+
+    const zip = new Zip((err, data, final) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      if (data && data.byteLength > 0) {
+        const copy = new Uint8Array(data.byteLength);
+        copy.set(data);
+        chunks.push(copy);
+        totalLength += copy.byteLength;
+      }
+      if (final) {
+        const merged = new Uint8Array(totalLength);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        resolve(merged);
+      }
+    });
+
+    try {
+      for (const file of files) {
+        const entry = new ZipPassThrough(file.archiveName);
+        if (file.mtime instanceof Date && Number.isFinite(file.mtime.getTime())) {
+          const year = file.mtime.getFullYear();
+          entry.mtime =
+            year < 1980
+              ? new Date(1980, 0, 1)
+              : year > 2099
+                ? new Date(2099, 11, 31)
+                : file.mtime;
+        }
+        zip.add(entry);
+        entry.push(file.data, true);
+      }
+      zip.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+// ============================================================================
+// Legacy Generic Template Export Helpers (retained for transitional compatibility)
+// ============================================================================
 
 function getFieldFilesSorted(
   files: readonly SubmissionAttachmentItem[] | undefined,
@@ -240,7 +1023,7 @@ function getFieldFilesSorted(
   return files
     .map((file, index) => ({ file, index }))
     .filter((item) => item.file.fieldId === fieldId)
-    .sort((a, b) => (a.file.ordinal - b.file.ordinal) || (a.index - b.index))
+    .sort((a, b) => a.file.ordinal - b.file.ordinal || a.index - b.index)
     .map((item) => item.file);
 }
 
@@ -256,25 +1039,25 @@ function getRowFilesSorted(
       const fOrdA = fieldOrderMap.get(a.file.fieldId) ?? fallbackOrder;
       const fOrdB = fieldOrderMap.get(b.file.fieldId) ?? fallbackOrder;
       if (fOrdA !== fOrdB) return fOrdA - fOrdB;
-      return (a.file.ordinal - b.file.ordinal) || (a.index - b.index);
+      return a.file.ordinal - b.file.ordinal || a.index - b.index;
     })
     .map((item) => item.file);
 }
 
-function resolveOptionLabel(field: FieldSchema, rawValue: string): string {
+function resolveOptionLabel(field: LegacyFieldSchemaLike, rawValue: string): string {
   if (!field.options || field.options.length === 0) return rawValue;
   const matched = field.options.find((opt) => opt.value === rawValue);
   return matched ? matched.label : rawValue;
 }
 
-function resolveRawPrimaryLabel(template: FormTemplate, row: AdminSubmissionRow): string {
+function resolveRawPrimaryLabel(template: LegacyTemplateLike, row: AdminSubmissionRow): string {
   const primaryField =
     template.fields.find((f) => f.isPrimaryLabel) ??
     template.fields.find((f) => f.type === 'text');
 
-  if (!primaryField) return '';
+  if (!primaryField) return extractEnterpriseNameRaw(row.answers);
   const raw = row.answers[primaryField.id];
-  if (raw == null) return '';
+  if (raw == null) return extractEnterpriseNameRaw(row.answers);
 
   if (primaryField.type === 'radio' || primaryField.type === 'select') {
     return resolveOptionLabel(primaryField, String(raw)).trim();
@@ -302,25 +1085,15 @@ function toFiniteNumberOrNull(raw: unknown): number | null {
   return null;
 }
 
-function formatSizeKB(sizeBytes: number): number {
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return 0;
-  const kb = Math.round((sizeBytes / 1024) * 100) / 100;
-  return kb > 0 ? kb : 0.01;
-}
-
-/**
- * Builds a single dual-sheet Excel workbook model (`数据汇总` + `附件索引`).
- * Never splits or shards rows across multiple workbooks regardless of row count.
- */
 export function buildDualSheetModel(
-  template: FormTemplate,
+  template: LegacyTemplateLike,
   rows: readonly AdminSubmissionRow[],
   originUrl: string,
 ): DualSheetWorkbookModel {
   const normalizedOrigin = (originUrl ?? '').trim().replace(/\/+$/, '');
-  const activeRows = getActiveSortedRows(rows);
+  const activeRows = getSortedSubmissionRows(rows, false);
 
-  const fieldMap = new Map<string, FieldSchema>();
+  const fieldMap = new Map<string, LegacyFieldSchemaLike>();
   const fieldOrderMap = new Map<string, number>();
   template.fields.forEach((field, idx) => {
     fieldMap.set(field.id, field);
@@ -417,8 +1190,6 @@ export function buildDualSheetModel(
           cellValue = rawAnswer == null ? '' : sanitizeExcelText(String(rawAnswer));
           break;
         }
-        case 'text':
-        case 'date':
         default: {
           cellValue = rawAnswer == null ? '' : sanitizeExcelText(String(rawAnswer));
           break;
@@ -507,84 +1278,12 @@ export function buildDualSheetModel(
   };
 }
 
-function splitNameAndExtension(name: string): { stem: string; ext: string } {
-  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})$/.exec(name);
-  if (!match || match[1] === undefined || match[2] === undefined || match[1].length === 0) {
-    return { stem: name, ext: '' };
-  }
-  return { stem: match[1], ext: match[2] };
-}
-
-export function sanitizeArchiveSegment(input: string, maxChars = 100): string {
-  if (maxChars <= 0) return '未命名';
-  const raw = input == null ? '' : stripUnpairedSurrogates(String(input));
-
-  let cleaned = raw
-    .replace(ARCHIVE_ILLEGAL_CHARS_RE, '_')
-    .replace(/\.{2,}/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._\s]+|[._\s]+$/g, '');
-
-  if (cleaned.length === 0) return '未命名';
-
-  const { stem: initialStem, ext } = splitNameAndExtension(cleaned);
-  let stem = initialStem.replace(/[._\s]+$/g, '');
-  if (stem.length === 0) {
-    stem = '未命名';
-  }
-  if (WINDOWS_RESERVED_BASENAME_RE.test(stem)) {
-    stem = `${stem}_文件`;
-  }
-
-  cleaned = `${stem}${ext}`;
-
-  if (cleaned.length > maxChars) {
-    if (ext.length > 0 && maxChars > ext.length + 1) {
-      const maxStemLen = maxChars - ext.length;
-      const truncatedStem = sliceSafeUtf16(stem, maxStemLen).replace(/[._\s]+$/g, '');
-      cleaned = `${truncatedStem.length > 0 ? truncatedStem : sliceSafeUtf16('未命名', maxStemLen)}${ext}`;
-    } else {
-      cleaned = sliceSafeUtf16(cleaned, maxChars).replace(/[._\s]+$/g, '');
-    }
-  }
-
-  const { stem: finalStem } = splitNameAndExtension(cleaned);
-  if (cleaned.length === 0 || WINDOWS_RESERVED_BASENAME_RE.test(finalStem)) {
-    return '未命名';
-  }
-
-  return cleaned;
-}
-
-export function deduplicateArchiveName(
-  candidateName: string,
-  usedNamesLower: Set<string>,
-): string {
-  const lower = candidateName.toLowerCase();
-  if (!usedNamesLower.has(lower)) {
-    usedNamesLower.add(lower);
-    return candidateName;
-  }
-
-  const { stem, ext } = splitNameAndExtension(candidateName);
-  let counter = 2;
-  while (true) {
-    const nextCandidate = `${stem}_(${counter})${ext}`;
-    const nextLower = nextCandidate.toLowerCase();
-    if (!usedNamesLower.has(nextLower)) {
-      usedNamesLower.add(nextLower);
-      return nextCandidate;
-    }
-    counter += 1;
-  }
-}
-
 export function buildZipArchiveEntries(
-  template: FormTemplate,
+  template: LegacyTemplateLike,
   rows: readonly AdminSubmissionRow[],
 ): ZipArchiveEntry[] {
-  const activeRows = getActiveSortedRows(rows);
-  const fieldMap = new Map<string, FieldSchema>();
+  const activeRows = getSortedSubmissionRows(rows, false);
+  const fieldMap = new Map<string, LegacyFieldSchemaLike>();
   const fieldOrderMap = new Map<string, number>();
   template.fields.forEach((field, idx) => {
     fieldMap.set(field.id, field);
@@ -626,119 +1325,4 @@ export function buildZipArchiveEntries(
   }
 
   return entries;
-}
-
-export function formatZipVolumeFileName(
-  slug: string,
-  dateCompact: string,
-  volumeIndex: number,
-  totalVolumes: number,
-): string {
-  const safeSlug = sanitizeArchiveSegment(slug || 'form', 60);
-  const safeDate = formatBeijingDateCompact(dateCompact);
-  if (totalVolumes <= 1) {
-    return `${safeSlug}_附件汇总_${safeDate}.zip`;
-  }
-  return `${safeSlug}_附件汇总_${safeDate}_第${volumeIndex}卷共${totalVolumes}卷.zip`;
-}
-
-function estimateZipEntryFootprint(entry: ZipVolumeEntryInput): number {
-  const payloadBytes = Math.max(
-    0,
-    Number.isFinite(entry.sizeBytes) ? Math.trunc(entry.sizeBytes) : 0,
-  );
-  const nameBytes = entry.archiveName ? utf8ByteLength(entry.archiveName) : 18;
-  const headerOverhead = Math.max(ZIP_ENTRY_OVERHEAD_BYTES, 92 + 2 * nameBytes);
-  return payloadBytes + headerOverhead;
-}
-
-export function planZipVolumes<T extends ZipVolumeEntryInput = ZipArchiveEntry>(
-  entries: readonly T[],
-  maxVolumeBytes = ZIP_MAX_VOLUME_BYTES,
-  options?: PlanZipVolumesOptions,
-): ZipVolumePlan<T>[] {
-  if (entries.length === 0) return [];
-  const cap = Math.max(1024, Math.trunc(maxVolumeBytes));
-
-  const buckets: { entries: T[]; estimatedBytes: number; rawPayloadBytes: number }[] = [];
-  let current: { entries: T[]; estimatedBytes: number; rawPayloadBytes: number } | null = null;
-
-  for (const entry of entries) {
-    const footprint = estimateZipEntryFootprint(entry);
-    const rawBytes = Math.max(0, Number.isFinite(entry.sizeBytes) ? Math.trunc(entry.sizeBytes) : 0);
-
-    if (!current || (current.entries.length > 0 && current.estimatedBytes + footprint > cap)) {
-      current = {
-        entries: [entry],
-        estimatedBytes: ZIP_EOCD_OVERHEAD_BYTES + footprint,
-        rawPayloadBytes: rawBytes,
-      };
-      buckets.push(current);
-    } else {
-      current.entries.push(entry);
-      current.estimatedBytes += footprint;
-      current.rawPayloadBytes += rawBytes;
-    }
-  }
-
-  const totalVolumes = buckets.length;
-  const slug = options?.slug ?? 'itei-form';
-  const dateCompact = formatBeijingDateCompact(options?.date);
-
-  return buckets.map((bucket, idx) => ({
-    volumeIndex: idx + 1,
-    totalVolumes,
-    fileName: formatZipVolumeFileName(slug, dateCompact, idx + 1, totalVolumes),
-    entries: bucket.entries,
-    estimatedBytes: bucket.estimatedBytes,
-    rawPayloadBytes: bucket.rawPayloadBytes,
-  }));
-}
-
-/**
- * Streams files into a single ZIP archive using `fflate`'s `ZipPassThrough` (STORE / compression method 0),
- * avoiding double-compression CPU/memory spikes on PDF/JPG/PNG/WebP attachments.
- */
-export async function createPassThroughZipBytes(
-  files: readonly PassThroughZipInputFile[],
-): Promise<Uint8Array> {
-  return new Promise<Uint8Array>((resolve, reject) => {
-    const chunks: Uint8Array[] = [];
-    let totalLength = 0;
-
-    const zip = new Zip((err, data, final) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      if (data && data.byteLength > 0) {
-        chunks.push(data);
-        totalLength += data.byteLength;
-      }
-      if (final) {
-        const merged = new Uint8Array(totalLength);
-        let offset = 0;
-        for (const chunk of chunks) {
-          merged.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        resolve(merged);
-      }
-    });
-
-    try {
-      for (const file of files) {
-        const entry = new ZipPassThrough(file.archiveName);
-        if (file.mtime instanceof Date && Number.isFinite(file.mtime.getTime())) {
-          const year = file.mtime.getFullYear();
-          entry.mtime = year < 1980 ? new Date(1980, 0, 1) : year > 2099 ? new Date(2099, 11, 31) : file.mtime;
-        }
-        zip.add(entry);
-        entry.push(file.data, true);
-      }
-      zip.end();
-    } catch (err) {
-      reject(err);
-    }
-  });
 }

@@ -2,170 +2,143 @@ import React, { useState } from 'react';
 import { Button, Drawer, Space } from 'antd';
 import type {
   AdminSubmissionRow,
-  FieldSchema,
   FormTemplate,
   SubmissionAttachmentItem,
+  TechnicalFields,
 } from '../../shared/schema-types';
-import { extractPrimaryLabel } from '../../shared/template';
+import {
+  FORM_TEMPLATE,
+  TECHNICAL_FIELD_DEFS,
+  extractPrimaryLabel,
+  isMedicalSubmissionAnswers,
+} from '../../shared/template';
 import { formatBeijingTime } from './utils/export-core';
 
 export interface AnswerDrawerProps {
   open: boolean;
   row: AdminSubmissionRow | null;
-  template: FormTemplate;
+  template?: FormTemplate;
   onClose: () => void;
   onToggleStatus?: (row: AdminSubmissionRow) => Promise<void> | void;
 }
 
-const TH_STYLE: React.CSSProperties = {
-  width: 168,
-  padding: '9px 12px',
-  textAlign: 'left',
-  verticalAlign: 'top',
-  backgroundColor: 'var(--surface-sunken)',
-  borderBottom: '1px solid var(--border)',
-  color: 'var(--ink-muted)',
-  fontWeight: 600,
-  fontSize: 13,
-};
-
-const TD_STYLE: React.CSSProperties = {
-  padding: '9px 12px',
-  verticalAlign: 'top',
-  backgroundColor: 'var(--surface)',
-  borderBottom: '1px solid var(--border)',
-  color: 'var(--ink)',
-  fontSize: 14,
-  wordBreak: 'break-word',
-};
-
-function formatAttachmentSize(sizeBytes: number): string {
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return '0 KB';
-  if (sizeBytes >= 1_000_000) return `${(sizeBytes / 1_000_000).toFixed(2)} MB`;
-  return `${Math.max(0.1, Math.round((sizeBytes / 1024) * 10) / 10)} KB`;
+function formatAttachmentBytes(sizeBytes: number): string {
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return '0 B';
+  if (sizeBytes < 1024) return `${Math.trunc(sizeBytes)} B`;
+  if (sizeBytes < 1_000_000) return `${(sizeBytes / 1024).toFixed(1)} KB`;
+  return `${(sizeBytes / 1_000_000).toFixed(2)} MB`;
 }
 
-function renderAttachment(att: SubmissionAttachmentItem): React.ReactElement {
-  const mime = (att.mimeType || '').toLowerCase();
-  const isImage = mime.startsWith('image/');
-  const previewUrl = `/admin/api/v1/files/${att.fileId}`;
-  const downloadUrl = `/admin/api/v1/files/${att.fileId}?download=1`;
-  const sizeLabel = formatAttachmentSize(att.sizeBytes);
+function renderTextValue(value: string | undefined | null): React.ReactNode {
+  if (value === undefined || value === null || value.trim() === '') {
+    return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
+  }
+  return value;
+}
+
+function formatLegacyUnknownValue(raw: unknown): string {
+  if (raw === null || raw === undefined || raw === '') {
+    return '—';
+  }
+  if (typeof raw === 'string') {
+    return raw.trim() === '' ? '—' : raw;
+  }
+  if (typeof raw === 'number' || typeof raw === 'boolean') {
+    return String(raw);
+  }
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return '—';
+    return raw
+      .map((item) => (typeof item === 'object' ? JSON.stringify(item) : String(item)))
+      .join('、');
+  }
+  try {
+    return JSON.stringify(raw, null, 2);
+  } catch {
+    return String(raw);
+  }
+}
+
+function renderTechnicalRows(tech: TechnicalFields): React.ReactNode {
+  return TECHNICAL_FIELD_DEFS.map((def) => (
+    <tr key={def.key}>
+      <th scope="row">{def.label}</th>
+      <td>{renderTextValue(tech[def.key])}</td>
+    </tr>
+  ));
+}
+
+function renderAttachmentRow(att: SubmissionAttachmentItem): React.ReactElement {
+  const downloadUrl = `/admin/api/v1/files/${encodeURIComponent(att.fileId)}?download=1`;
+  const sizeLabel = formatAttachmentBytes(att.sizeBytes);
+  const displayName = att.originalName?.trim() || `${att.fileId}.zip`;
 
   return (
     <div
       key={att.fileId}
       style={{
-        padding: '10px 12px',
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px 16px',
+        padding: '10px 14px',
         border: '1px solid var(--border)',
         backgroundColor: 'var(--surface-sunken)',
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-        }}
-      >
-        <span className="tabular-nums">
-          {att.originalName}（{sizeLabel}）
-        </span>
-        <a
-          href={downloadUrl}
-          download={att.originalName}
-          style={{ fontWeight: 600, fontSize: 13 }}
+      <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+        <div
+          style={{
+            fontWeight: 600,
+            fontSize: 14,
+            color: 'var(--ink)',
+            wordBreak: 'break-word',
+          }}
         >
-          {isImage ? '下载原图' : '下载 PDF 查看'}
-        </a>
+          {displayName}
+        </div>
+        <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+          {sizeLabel}（{att.sizeBytes} 字节）
+        </div>
       </div>
 
-      {isImage && (
-        <img
-          src={previewUrl}
-          alt={att.originalName}
-          loading="lazy"
-          style={{
-            display: 'block',
-            maxWidth: '100%',
-            maxHeight: 280,
-            marginTop: 8,
-            border: '1px solid var(--border)',
-            objectFit: 'contain',
-            backgroundColor: '#ffffff',
-          }}
-        />
-      )}
+      <a
+        href={downloadUrl}
+        download={displayName}
+        className="ant-btn ant-btn-default ant-btn-sm"
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: 32,
+          padding: '0 12px',
+          border: '1px solid var(--brand-navy)',
+          borderRadius: 2,
+          backgroundColor: 'var(--surface)',
+          color: 'var(--brand-navy)',
+          fontSize: 13,
+          fontWeight: 600,
+          textDecoration: 'none',
+        }}
+      >
+        下载附件
+      </a>
     </div>
   );
 }
 
-function renderFieldValue(field: FieldSchema, row: AdminSubmissionRow): React.ReactNode {
-  if (field.type === 'file') {
-    const files = (row.files ?? [])
-      .filter((f) => f.fieldId === field.id)
-      .sort((a, b) => a.ordinal - b.ordinal);
-    if (files.length === 0) return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
-    return <div style={{ display: 'grid', gap: 8 }}>{files.map(renderAttachment)}</div>;
-  }
-
-  const raw = row.answers[field.id];
-
-  if (field.type === 'number') {
-    if (raw === null || raw === undefined || raw === '') {
-      return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
-    }
-    const num = typeof raw === 'number' ? raw : Number(String(raw).trim());
-    if (!Number.isFinite(num)) {
-      return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
-    }
-    return (
-      <span className="tabular-nums">
-        {String(num)}
-        {field.unit ? ` ${field.unit}` : ''}
-      </span>
-    );
-  }
-
-  if (field.type === 'checkbox') {
-    if (!Array.isArray(raw) || raw.length === 0) {
-      return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
-    }
-    const labels = raw.map((v) => {
-      const s = String(v);
-      return field.options?.find((o) => o.value === s)?.label ?? s;
-    });
-    return <span>{labels.join('、')}</span>;
-  }
-
-  if (field.type === 'radio' || field.type === 'select') {
-    if (raw === null || raw === undefined || String(raw).trim() === '') {
-      return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
-    }
-    const s = String(raw);
-    return <span>{field.options?.find((o) => o.value === s)?.label ?? s}</span>;
-  }
-
-  if (raw === null || raw === undefined || String(raw) === '') {
-    return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
-  }
-
-  return (
-    <span style={field.type === 'textarea' ? { whiteSpace: 'pre-wrap' } : undefined}>
-      {String(raw)}
-    </span>
-  );
-}
-
 /**
- * Read-only submission detail & attachment inspection drawer (works in both Active and Recycle Bin views).
+ * Strictly read-only submission detail drawer:
+ * - Pure text rendering (`white-space: pre-wrap`), zero HTML injection
+ * - Full nested presentation for medical equipment (`whole` + ordered `subforms[]` vs `part`)
+ * - Graceful key-value fallback for legacy historical records
+ * - Direct ZIP download support in both active and recycle-bin states
  */
 export function AnswerDrawer({
   open,
   row,
-  template,
+  template = FORM_TEMPLATE,
   onClose,
   onToggleStatus,
 }: AnswerDrawerProps): React.ReactElement {
@@ -182,17 +155,25 @@ export function AnswerDrawer({
     }
   };
 
-  const title = row
-    ? `序号 ${row.seq} · ${extractPrimaryLabel(template, row.answers)}`
+  const drawerTitle = row
+    ? `提交编号 ${row.seq} · ${
+        isMedicalSubmissionAnswers(row.answers)
+          ? row.answers.enterprise
+          : extractPrimaryLabel(template, row.answers)
+      }`
     : '填报详情';
+
+  const sortedFiles = row
+    ? [...(row.files ?? [])].sort((a, b) => a.ordinal - b.ordinal)
+    : [];
 
   return (
     <Drawer
       open={open}
-      width={640}
+      width={680}
       placement="right"
       onClose={onClose}
-      title={title}
+      title={drawerTitle}
       extra={
         row ? (
           <Space size={8}>
@@ -203,7 +184,7 @@ export function AnswerDrawer({
                 loading={toggling}
                 onClick={() => void handleToggle()}
               >
-                {isDeleted ? '恢复为有效' : '移入回收站'}
+                {isDeleted ? '恢复' : '移入回收站'}
               </Button>
             )}
             <Button size="small" onClick={onClose}>
@@ -215,73 +196,211 @@ export function AnswerDrawer({
     >
       {row && (
         <div>
-          <div className="itei-section-header">
-            <h3 className="itei-section-title" style={{ fontSize: 16 }}>
-              提交信息
-            </h3>
-          </div>
-          <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 24 }}>
-            <tbody>
-              <tr>
-                <th scope="row" style={TH_STYLE}>
-                  序号
-                </th>
-                <td style={TD_STYLE} className="tabular-nums">
-                  {row.seq}
-                </td>
-              </tr>
-              <tr>
-                <th scope="row" style={TH_STYLE}>
-                  记录状态
-                </th>
-                <td style={TD_STYLE}>{isDeleted ? '回收站' : '有效记录'}</td>
-              </tr>
-              <tr>
-                <th scope="row" style={TH_STYLE}>
-                  提交时间（北京时间）
-                </th>
-                <td style={TD_STYLE} className="tabular-nums">
-                  {formatBeijingTime(row.submittedAt)}
-                </td>
-              </tr>
-              <tr>
-                <th scope="row" style={TH_STYLE}>
-                  回执号
-                </th>
-                <td style={TD_STYLE} className="code">
-                  {row.receipt}
-                </td>
-              </tr>
-              <tr>
-                <th scope="row" style={TH_STYLE}>
-                  自报前序回执
-                </th>
-                <td style={TD_STYLE} className="code">
-                  {row.previousReceipt || '—'}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div className="itei-section-header">
-            <h3 className="itei-section-title" style={{ fontSize: 16 }}>
-              填报内容
-            </h3>
-          </div>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <tbody>
-              {template.fields.map((field) => (
-                <tr key={field.id}>
-                  <th scope="row" style={TH_STYLE}>
-                    {field.label}
-                  </th>
-                  <td style={TD_STYLE}>{renderFieldValue(field, row)}</td>
+          {/* 1. 提交元信息 */}
+          <div className="itei-review-group">
+            <div className="itei-review-group__head">
+              <h3 className="itei-review-group__title">提交元信息</h3>
+            </div>
+            <table className="itei-review-table">
+              <tbody>
+                <tr>
+                  <th scope="row">提交编号</th>
+                  <td className="tabular-nums">{row.seq}</td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+                <tr>
+                  <th scope="row">回执号</th>
+                  <td className="code">{row.receipt}</td>
+                </tr>
+                <tr>
+                  <th scope="row">提交时间</th>
+                  <td className="tabular-nums">{formatBeijingTime(row.submittedAt)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">状态</th>
+                  <td>{isDeleted ? '回收站' : '有效记录'}</td>
+                </tr>
+                {row.previousReceipt ? (
+                  <tr>
+                    <th scope="row">前序回执号</th>
+                    <td className="code">{row.previousReceipt}</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+
+          {/* 2. 业务内容：医疗装备正式结构 vs 旧库历史数据平铺兜底 */}
+          {isMedicalSubmissionAnswers(row.answers) ? (
+            <>
+              <div className="itei-review-group">
+                <div className="itei-review-group__head">
+                  <h3 className="itei-review-group__title">填报信息</h3>
+                </div>
+                <table className="itei-review-table">
+                  <tbody>
+                    <tr>
+                      <th scope="row">企业类型</th>
+                      <td>
+                        {row.answers.enterpriseType === 'whole' ? '整机企业' : '零部件企业'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th scope="row">企业名称</th>
+                      <td>{row.answers.enterprise}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">填报人姓名</th>
+                      <td>{row.answers.contactName}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">手机号</th>
+                      <td className="tabular-nums">{row.answers.phone}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {row.answers.enterpriseType === 'whole' ? (
+                <>
+                  <div className="itei-review-group">
+                    <div className="itei-review-group__head">
+                      <h3 className="itei-review-group__title">主产品信息</h3>
+                    </div>
+                    <table className="itei-review-table">
+                      <tbody>
+                        <tr>
+                          <th scope="row">产品名称</th>
+                          <td>{row.answers.productName}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">产品类型</th>
+                          <td>{row.answers.productType}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">所属环节</th>
+                          <td>整机</td>
+                        </tr>
+                        {renderTechnicalRows(row.answers.whole)}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {row.answers.subforms.length > 0 ? (
+                    row.answers.subforms.map((sub, index) => (
+                      <div key={`subform_${index}`} className="itei-review-group">
+                        <div className="itei-review-group__head">
+                          <h3 className="itei-review-group__title">
+                            配套部件 {index + 1} · {sub.category}
+                          </h3>
+                        </div>
+                        <table className="itei-review-table">
+                          <tbody>
+                            <tr>
+                              <th scope="row">所属环节</th>
+                              <td>{sub.category}</td>
+                            </tr>
+                            {renderTechnicalRows(sub)}
+                          </tbody>
+                        </table>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="itei-review-group">
+                      <table className="itei-review-table">
+                        <tbody>
+                          <tr>
+                            <th scope="row">配套部件</th>
+                            <td>
+                              <span style={{ color: 'var(--ink-muted)' }}>无配套部件</span>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="itei-review-group">
+                  <div className="itei-review-group__head">
+                    <h3 className="itei-review-group__title">主产品信息</h3>
+                  </div>
+                  <table className="itei-review-table">
+                    <tbody>
+                      <tr>
+                        <th scope="row">产品名称</th>
+                        <td>{row.answers.productName}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">所属环节</th>
+                        <td>{row.answers.category}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">配套整机</th>
+                        <td>{renderTextValue(row.answers.supportingMachine)}</td>
+                      </tr>
+                      {renderTechnicalRows(row.answers.part)}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="itei-review-group">
+              <div className="itei-review-group__head">
+                <h3 className="itei-review-group__title">历史记录内容</h3>
+              </div>
+              <table className="itei-review-table">
+                <tbody>
+                  {Object.entries(row.answers).length > 0 ? (
+                    Object.entries(row.answers).map(([key, val]) => {
+                      const fieldLabel =
+                        template.fields.find((f) => f.id === key)?.label ?? key;
+                      const formatted = formatLegacyUnknownValue(val);
+                      return (
+                        <tr key={key}>
+                          <th scope="row">{fieldLabel}</th>
+                          <td>
+                            {formatted === '—' ? (
+                              <span style={{ color: 'var(--ink-muted)' }}>—</span>
+                            ) : (
+                              formatted
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <th scope="row">填报数据</th>
+                      <td>
+                        <span style={{ color: 'var(--ink-muted)' }}>无字段内容</span>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* 3. 附件区域 */}
+          <div className="itei-review-group" style={{ marginBottom: 0 }}>
+            <div className="itei-review-group__head">
+              <h3 className="itei-review-group__title">证明材料附件</h3>
+            </div>
+            <div style={{ padding: 14 }}>
+              {sortedFiles.length > 0 ? (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {sortedFiles.map(renderAttachmentRow)}
+                </div>
+              ) : (
+                <div style={{ fontSize: 14, color: 'var(--ink-muted)' }}>无</div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </Drawer>
   );
 }
+
+export default AnswerDrawer;

@@ -13,6 +13,7 @@ const BEIJING_OFFSET_SECONDS = 8 * 3600;
 
 function ensureErrorPrefix(msg: string): string {
   const trimmed = msg.trim();
+  if (!trimmed) return '错误：操作失败，请稍后重试';
   return trimmed.startsWith('错误：') ? trimmed : `错误：${trimmed}`;
 }
 
@@ -43,6 +44,20 @@ function beijingDatetimeLocalToEpochSeconds(raw: string): number | null {
   const parsedMs = Date.parse(normalized);
   if (Number.isNaN(parsedMs)) return Number.NaN;
   return Math.floor(parsedMs / 1000);
+}
+
+function unwrapConfigPayload(payload: unknown): AdminCollectionConfig | null {
+  if (!payload || typeof payload !== 'object') return null;
+  if (
+    'config' in payload &&
+    (payload as { config?: unknown }).config &&
+    typeof (payload as { config?: unknown }).config === 'object'
+  ) {
+    const inner = (payload as { config: Partial<AdminCollectionConfig> }).config;
+    return typeof inner.slug === 'string' ? (inner as AdminCollectionConfig) : null;
+  }
+  const direct = payload as Partial<AdminCollectionConfig>;
+  return typeof direct.slug === 'string' ? (direct as AdminCollectionConfig) : null;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -173,7 +188,7 @@ export function PublishModal({
       setFeedbackMsg('填报链接已复制');
       setErrorMsg(null);
     } else {
-      setErrorMsg('错误：剪贴板受限，请手动复制下方链接');
+      setErrorMsg('错误：剪贴板受限，请手动复制链接');
     }
   };
 
@@ -201,16 +216,23 @@ export function PublishModal({
         }),
       });
 
-      const body = (await response.json().catch(() => ({}))) as Partial<AdminCollectionConfig> & {
+      const body = (await response.json().catch(() => ({}))) as {
         error?: string;
-      };
+      } & Record<string, unknown>;
+      const updated = unwrapConfigPayload(body);
 
-      if (!response.ok || !body.slug) {
-        setErrorMsg(ensureErrorPrefix(body.error || `保存失败（HTTP ${response.status}）`));
+      if (!response.ok || !updated) {
+        setErrorMsg(
+          ensureErrorPrefix(
+            typeof body.error === 'string' && body.error
+              ? body.error
+              : `保存失败（HTTP ${response.status}）`,
+          ),
+        );
         return;
       }
 
-      onSaved(body as AdminCollectionConfig);
+      onSaved(updated);
       onClose();
     } catch {
       setErrorMsg('错误：网络请求异常，请稍后重试');
@@ -222,9 +244,9 @@ export function PublishModal({
   return (
     <Modal
       open={open}
-      title="投放设置与二维码"
+      title="收集设置与投放二维码"
       onCancel={onClose}
-      width={680}
+      width={660}
       footer={
         <Space size={12}>
           <Button onClick={onClose} disabled={saving}>
@@ -251,7 +273,7 @@ export function PublishModal({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(256px, 1fr))',
           gap: 24,
           alignItems: 'start',
         }}
@@ -271,7 +293,7 @@ export function PublishModal({
                   color: isOpenState ? 'var(--success)' : 'var(--brand-red)',
                 }}
               >
-                {isOpenState ? '收集中' : '暂停收集'}
+                {isOpenState ? '收集中' : '已暂停'}
               </span>
             </div>
           </div>
@@ -281,7 +303,7 @@ export function PublishModal({
               htmlFor="itei-closes-at"
               style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 6 }}
             >
-              自动截止时间（北京时间）
+              截止时间（北京时间）
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -311,7 +333,7 @@ export function PublishModal({
               htmlFor="itei-notice"
               style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 6 }}
             >
-              填报页公告
+              顶部公告
             </label>
             <Input.TextArea
               id="itei-notice"
@@ -320,7 +342,7 @@ export function PublishModal({
               rows={4}
               maxLength={1000}
               showCount
-              placeholder="选填，展示于填报页首屏（如报送口径、咨询电话）"
+              placeholder="选填，展示于填报页顶部"
             />
           </div>
         </div>
@@ -338,8 +360,8 @@ export function PublishModal({
         >
           <div
             style={{
-              width: 220,
-              height: 220,
+              width: 216,
+              height: 216,
               background: '#ffffff',
               border: '1px solid var(--border)',
               display: 'flex',
@@ -380,3 +402,5 @@ export function PublishModal({
     </Modal>
   );
 }
+
+export default PublishModal;

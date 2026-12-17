@@ -1,5 +1,5 @@
 /**
- * ITEIForm v2.1 — 前后端共享核心 Schema 与 API DTO 类型契约
+ * ITEIForm — 高端医疗装备产品征集 前后端共享核心 Schema 与 API DTO 类型契约
  */
 
 export type FieldType =
@@ -12,13 +12,15 @@ export type FieldType =
   | 'date'
   | 'file';
 
+export type FileAcceptType = 'image' | 'pdf' | 'zip';
+
 export interface FieldOption {
   label: string;
   value: string;
 }
 
 export interface FieldSchema {
-  /** 稳定字段英文标识键，如 "companyName" */
+  /** 稳定字段英文标识键，如 "enterprise" */
   id: string;
   /** 表单题目标题 */
   label: string;
@@ -45,23 +47,31 @@ export interface FieldSchema {
   /** 单选 / 多选 / 下拉选项列表 */
   options?: FieldOption[];
   /** 附件允许的文件类别 */
-  accept?: ('image' | 'pdf')[];
+  accept?: ('image' | 'pdf' | 'zip')[];
   /** 单字段允许上传的最大附件数（默认 1，硬上限 5） */
   maxCount?: number;
-  /** 单附件最大体积（单位 MB，默认 20，即 20,000,000 Bytes） */
+  /** 单附件最大体积（单位 MB，十进制百万字节） */
   maxSizeMB?: number;
   /** 管理端在线汇总表与导出 Excel 的列标题 */
   excelColumn: string;
-  /** 是否为主标识列（如企业全称），用于打包附件自动命名与附件索引表 */
+  /** 是否为主标识列（如企业名称），用于打包附件自动命名与附件索引表 */
   isPrimaryLabel?: boolean;
 }
 
 export interface FormTemplate {
   templateId: string;
+  /** 公开表单的发布版本，独立于答卷数据格式版本。 */
+  version: string;
   defaultSlug: string;
   title: string;
   subtitle: string;
   fields: FieldSchema[];
+}
+
+export interface PublicQuotaStatus {
+  quotaLimitBytes: number;
+  remainingBytes: number;
+  canUpload: boolean;
 }
 
 export interface PublicFormStatusResponse {
@@ -73,6 +83,7 @@ export interface PublicFormStatusResponse {
   closesAt: number | null;
   serverTime: number;
   template: FormTemplate;
+  quota?: PublicQuotaStatus;
 }
 
 export interface UploadedFileRef {
@@ -96,11 +107,88 @@ export interface SubmitPayload {
 
 export type NormalizedAnswerValue = string | number | string[] | null;
 
+/* ==========================================================================
+ * 高端医疗装备产品征集专属嵌套分支类型契约 (medical-equip-v1)
+ * 采用封闭对象类型定义，确保同时满足严格字段类型检查与 Record<string, unknown> 赋值兼容
+ * ========================================================================== */
+
+export type EnterpriseType = 'whole' | 'part';
+
+export type ProductType = '短板产品' | '创新产品';
+
+export type MedicalCategory =
+  | '关键零部件'
+  | '关键材料'
+  | '关键元器件（芯片级别）'
+  | '关键试剂（必须是装备配套试剂）'
+  | '关键耗材（必须是装备配套耗材）';
+
+export type TechnicalFieldKey =
+  | 'techItem'
+  | 'indicator'
+  | 'intl'
+  | 'domestic'
+  | 'goal2030'
+  | 'goal2035'
+  | 'evidence';
+
+export type TechnicalFields = {
+  techItem: string;
+  indicator: string;
+  intl: string;
+  domestic: string;
+  goal2030: string;
+  goal2035: string;
+  /** 选填，标准化后未填统一存 '' */
+  evidence: string;
+};
+
+export type WholeSubformItem = TechnicalFields & {
+  category: MedicalCategory;
+};
+
+export type Step1RegistrationData = {
+  enterpriseType: EnterpriseType;
+  enterprise: string;
+  contactName: string;
+  phone: string;
+};
+
+export type WholeSubmissionAnswers = {
+  templateVersion: 'medical-equip-v1';
+  enterpriseType: 'whole';
+  enterprise: string;
+  contactName: string;
+  phone: string;
+  productName: string;
+  productType: ProductType;
+  whole: TechnicalFields;
+  subforms: WholeSubformItem[];
+};
+
+export type PartSubmissionAnswers = {
+  templateVersion: 'medical-equip-v1';
+  enterpriseType: 'part';
+  enterprise: string;
+  contactName: string;
+  phone: string;
+  productName: string;
+  category: MedicalCategory;
+  supportingMachine: string;
+  part: TechnicalFields;
+};
+
+export type MedicalSubmissionAnswers = WholeSubmissionAnswers | PartSubmissionAnswers;
+
 export interface NormalizedSubmitPayload {
-  answers: Record<string, NormalizedAnswerValue>;
+  answers: MedicalSubmissionAnswers;
   files: SubmitFileRef[];
-  previousReceipt: string | null;
+  previousReceipt: null;
 }
+
+/* ==========================================================================
+ * 提交回执与管理后台 API DTO
+ * ========================================================================== */
 
 export interface SubmitReceiptResponse {
   receipt: string;
@@ -144,7 +232,16 @@ export interface AdminOverviewResponse {
   totalActive: number;
   todayActive: number;
   totalDeleted: number;
+  /** = usedBytes + reservedBytes */
   totalFileBytes: number;
+  /** 5_000_000_000 */
+  quotaLimitBytes: number;
+  /** status = 'ready' */
+  usedBytes: number;
+  /** status IN ('uploading', 'deleting') */
+  reservedBytes: number;
+  /** Math.max(0, quotaLimitBytes - (usedBytes + reservedBytes)) */
+  remainingBytes: number;
   orphanCandidateCount: number;
   config: AdminCollectionConfig;
 }

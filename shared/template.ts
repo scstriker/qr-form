@@ -1,145 +1,437 @@
-import type { FieldSchema, FormTemplate } from './schema-types';
+import type {
+  EnterpriseType,
+  FieldOption,
+  FieldSchema,
+  FormTemplate,
+  MedicalCategory,
+  MedicalSubmissionAnswers,
+  ProductType,
+  TechnicalFieldKey,
+  TechnicalFields,
+} from './schema-types';
 
 /**
- * 【唯一表单模板固化槽位 — Single Source of Truth】
- *
- * 正式业务表替换说明：
- * 1. 收到正式征集表后，仅需替换本文件中的 `FORM_TEMPLATE`（建议同步更新 `templateId` 与 `defaultSlug`）；
- * 2. 填报端表单渲染、前后端同构 Zod 校验、管理后台扁平汇总大表列头、双 Sheet Excel 导出列头及附件 ZIP 重命名全部自动同步，业务层零硬编码字段名；
- * 3. 请将代表填报主体名称的字段（如“企业全称”）设为 `isPrimaryLabel: true`。
+ * 【高端医疗装备产品征集 — 单一事实源字段字典与模板定义】
  */
+
+export const MEDICAL_TEMPLATE_VERSION = 'medical-equip-v1' as const;
+
+/** 单个 ZIP 证明材料最大上传字节数（50 MB 十进制） */
+export const MAX_ZIP_UPLOAD_BYTES = 50_000_000 as const;
+
+/** 项目总 R2 附件存储配额上限（5 GB 十进制） */
+export const PROJECT_QUOTA_LIMIT_BYTES = 5_000_000_000 as const;
+
+/** 提交 JSON 载荷最大字节数（256 KiB，容纳整机 + 多项中文多行配套部件） */
+export const MAX_SUBMIT_PAYLOAD_BYTES = 262_144 as const;
+
+/** 整机企业单次提交允许携带的配套子表单最大项数 */
+export const MAX_SUBFORMS_COUNT = 30 as const;
+
+/** 唯一证明材料压缩包字段 ID */
+export const EVIDENCE_ZIP_FIELD_ID = 'evidenceZip' as const;
+
+export const ENTERPRISE_TYPE_OPTIONS: readonly {
+  value: EnterpriseType;
+  label: string;
+}[] = [
+  { value: 'whole', label: '整机企业' },
+  { value: 'part', label: '零部件企业' },
+] as const;
+
+export const PRODUCT_TYPE_OPTIONS: readonly {
+  value: ProductType;
+  label: string;
+}[] = [
+  { value: '短板产品', label: '短板产品' },
+  { value: '创新产品', label: '创新产品' },
+] as const;
+
+/** 整机配套子表单所属环节顺序（严格按整机侧原表顺序） */
+export const WHOLE_SUBFORM_CATEGORIES: readonly MedicalCategory[] = [
+  '关键零部件',
+  '关键材料',
+  '关键元器件（芯片级别）',
+  '关键试剂（必须是装备配套试剂）',
+  '关键耗材（必须是装备配套耗材）',
+] as const;
+
+/** 独立零部件企业所属环节顺序（严格按部件侧顺序，调换第 2、3 项） */
+export const PART_CATEGORIES: readonly MedicalCategory[] = [
+  '关键零部件',
+  '关键元器件（芯片级别）',
+  '关键材料',
+  '关键试剂（必须是装备配套试剂）',
+  '关键耗材（必须是装备配套耗材）',
+] as const;
+
+export interface TechnicalFieldDef {
+  key: TechnicalFieldKey;
+  label: string;
+  required: boolean;
+  maxLength: number;
+  requirementNote?: string;
+  /** 严格对应原 Excel 征集表第 2 行逐字表头原文 */
+  excelHeader: string;
+}
+
+/**
+ * 7 项核心技术指标字段字典（供前端渲染、同构 Zod 校验、后台详情抽屉与 Excel 导出统一读取）
+ */
+export const TECHNICAL_FIELD_DEFS: readonly TechnicalFieldDef[] = [
+  {
+    key: 'techItem',
+    label: '主要产品/技术',
+    required: true,
+    maxLength: 300,
+    excelHeader: '主要产品/技术',
+  },
+  {
+    key: 'indicator',
+    label: '指标名称',
+    required: true,
+    maxLength: 4000,
+    requirementNote: '参数须为核心技术指标，可分行填写',
+    excelHeader: '指标名称\n（参数必须是核心技术指标）',
+  },
+  {
+    key: 'intl',
+    label: '国际当前先进指标水平',
+    required: true,
+    maxLength: 4000,
+    requirementNote: '须写明国家、机构、企业产品及型号，且须为已备案的企业产品',
+    excelHeader:
+      '国际当前\n先进指标水平\n（国家+机构，产品）\n必须是企业的产品，有型号，已备案',
+  },
+  {
+    key: 'domestic',
+    label: '国内当前指标水平',
+    required: true,
+    maxLength: 4000,
+    requirementNote: '写明机构及产品或样机，国内暂无时请如实说明',
+    excelHeader: '国内当前指标水平\n（机构，产品/样机）',
+  },
+  {
+    key: 'goal2030',
+    label: '阶段性目标（2030）',
+    required: true,
+    maxLength: 4000,
+    requirementNote: '与指标名称逐项对应',
+    excelHeader: '阶段性目标（2030）',
+  },
+  {
+    key: 'goal2035',
+    label: '最终目标（2035）',
+    required: true,
+    maxLength: 4000,
+    requirementNote: '与指标名称逐项对应',
+    excelHeader: '最终目标（2035）',
+  },
+  {
+    key: 'evidence',
+    label: '证明材料',
+    required: false,
+    maxLength: 4000,
+    requirementNote: '选填链接或文字说明',
+    excelHeader: '证明材料\n（链接，截图）',
+  },
+] as const;
+
+export interface FillGuideExampleBlock {
+  title: string;
+  categoryLabel: string;
+  fields: TechnicalFields;
+}
+
+export interface FillGuideBranchSpec {
+  heading: string;
+  disclaimer: string;
+  scopeNote: string;
+  productNameExample: string;
+  productTypeExample?: string;
+  supportingMachineExample?: string;
+  primaryExample: FillGuideExampleBlock;
+  subformExamples?: FillGuideExampleBlock[];
+}
+
+/**
+ * 整机侧与部件侧按需展开的“填写说明”格式参考示例（源自原表样例，明确标注仅供格式参考）
+ */
+export const FILL_GUIDE_EXAMPLES: {
+  readonly whole: FillGuideBranchSpec;
+  readonly part: FillGuideBranchSpec;
+} = {
+  whole: {
+    heading: '整机企业填写格式参考（仅供格式参考）',
+    disclaimer: '以下示例内容整理自公开资料，具体数值不一定准确，仅供填报格式参考。',
+    scopeNote:
+      '新产品包括国内短板明显、亟需自主攻关的产品，以及前沿创新性产品或颠覆性产品。',
+    productNameExample: '血管造影X射线机',
+    productTypeExample: '短板产品（或创新产品）',
+    primaryExample: {
+      title: '整机主产品示例',
+      categoryLabel: '整机',
+      fields: {
+        techItem: '双C形臂血管造影X射线机',
+        indicator: '空间分辨率\n动态范围\n图像采集速率',
+        intl: '德国西门子ARTIS icono biplane产品：\n空间分辨率5lp/mm\n动态范围16bit\n图像采集速率30fps',
+        domestic:
+          '国内暂无双C DSA产品和样机。\n联影单C形臂DSA产品uAngio 960：\n空间分辨率3.25lp/mm\n动态范围16bit\n图像采集速率30fps',
+        goal2030: '空间分辨率XXX\n动态范围XXX\n图像采集速率XXX',
+        goal2035: '空间分辨率XXX\n动态范围XXX\n图像采集速率XXX',
+        evidence: '选填公开备案链接或随下方压缩包一并提交证明截图',
+      },
+    },
+    subformExamples: [
+      {
+        title: '配套项示例 1',
+        categoryLabel: '关键零部件',
+        fields: {
+          techItem: 'DSA数字平板探测器',
+          indicator: '有效采集面积\n最大帧速率\n像素尺寸',
+          intl: '美国varex 产品PaxScan 3030X：\n有效采集面积≥298mm×298mm；\n最大帧速率≥15fps；\n像素尺寸≤194μm',
+          domestic:
+            '奕瑞科技Pluto 0909X\n有效采集面积≥300mm×400mm；\n最大帧速率≥60fps；\n像素尺寸≤ 150 μm',
+          goal2030: '有效采集面积XXX\n最大帧速率XXX\n像素尺寸XXX',
+          goal2035: '有效采集面积XXX\n最大帧速率XXX\n像素尺寸XXX',
+          evidence: '',
+        },
+      },
+      {
+        title: '配套项示例 2',
+        categoryLabel: '关键元器件（芯片级别）',
+        fields: {
+          techItem: '模拟前端AFE（DSA用SIC芯片）',
+          indicator: '模拟通道数量\n功耗\n模数转换位数\n积分非线性\n噪声水平\n扫描时间',
+          intl: '美国TI德州仪器、美国ADI亚德诺已备案产品型号及对应核心指标',
+          domestic: '国内对标机构及现有产品/样机指标说明',
+          goal2030:
+            '模拟通道数量XXX\n功耗XXX\n模数转换位数XXX\n积分非线性XXX\n噪声水平XXX\n扫描时间XXX',
+          goal2035:
+            '模拟通道数量XXX\n功耗XXX\n模数转换位数XXX\n积分非线性XXX\n噪声水平XXX\n扫描时间XXX',
+          evidence: '',
+        },
+      },
+    ],
+  },
+  part: {
+    heading: '零部件企业填写格式参考（仅供格式参考）',
+    disclaimer: '以下示例内容整理自公开资料，具体数值不一定准确，仅供填报格式参考。',
+    scopeNote:
+      '新产品包括国内短板明显、亟需自主攻关的产品，以及前沿创新性产品或颠覆性产品。',
+    productNameExample: 'DSA数字平板探测器',
+    supportingMachineExample: '双C形臂血管造影X射线机（DSA）',
+    primaryExample: {
+      title: '独立部件/材料/元器件示例',
+      categoryLabel: '关键零部件',
+      fields: {
+        techItem: 'DSA数字平板探测器',
+        indicator: '有效采集面积\n最大帧速率\n像素尺寸',
+        intl: '美国varex 产品PaxScan 3030X：\n有效采集面积≥298mm×298mm；\n最大帧速率≥15fps；\n像素尺寸≤194μm',
+        domestic:
+          '奕瑞科技Pluto 0909X\n有效采集面积≥300mm×400mm；\n最大帧速率≥60fps；\n像素尺寸≤ 150 μm',
+        goal2030: '有效采集面积XXX\n最大帧速率XXX\n像素尺寸XXX',
+        goal2035: '有效采集面积XXX\n最大帧速率XXX\n像素尺寸XXX',
+        evidence: '选填产品注册证/备案链接或随压缩包上传检验截图',
+      },
+    },
+  },
+} as const;
+
+const ENTERPRISE_TYPE_FIELD_OPTIONS: FieldOption[] = ENTERPRISE_TYPE_OPTIONS.map((item) => ({
+  label: item.label,
+  value: item.value,
+}));
+
+const PRODUCT_TYPE_FIELD_OPTIONS: FieldOption[] = PRODUCT_TYPE_OPTIONS.map((item) => ({
+  label: item.label,
+  value: item.value,
+}));
+
+const MEDICAL_CATEGORY_FIELD_OPTIONS: FieldOption[] = WHOLE_SUBFORM_CATEGORIES.map((cat) => ({
+  label: cat,
+  value: cat,
+}));
+
 export const FORM_TEMPLATE: FormTemplate = {
-  templateId: 'itei-instrument-survey-v2-1-demo',
+  templateId: 'itei-medical-equip-2026-v1',
+  version: '2026.12-medequip-v1',
   defaultSlug: 'instrument-survey-2026',
-  title: '仪器仪表及智能检测装备企业产品信息征集表',
-  subtitle: '请依据营业执照、经审计财务数据及有效检测报告据实填报。',
+  title: '高端医疗装备产品征集',
+  subtitle: '',
   fields: [
     {
-      id: 'companyName',
-      label: '企业全称',
-      section: '企业主体信息',
+      id: 'enterprise',
+      label: '企业名称',
+      section: '填报单位登记',
       type: 'text',
       required: true,
-      maxLength: 120,
-      placeholder: '与营业执照登记名称一致',
-      excelColumn: '企业全称',
+      maxLength: 80,
+      placeholder: '请输入企业法定全称',
+      excelColumn: '企业名称',
       isPrimaryLabel: true,
     },
     {
-      id: 'creditCode',
-      label: '统一社会信用代码',
-      section: '企业主体信息',
-      type: 'text',
-      required: true,
-      maxLength: 18,
-      placeholder: '18 位数字或大写字母',
-      excelColumn: '统一社会信用代码',
-    },
-    {
-      id: 'enterpriseScale',
-      label: '企业规模划型',
-      section: '企业主体信息',
+      id: 'enterpriseType',
+      label: '企业类型',
+      section: '填报单位登记',
       type: 'radio',
       required: true,
-      helpText: '按工信部联企业〔2011〕300 号工业企业标准划型。',
-      options: [
-        { label: '大型企业', value: '大型企业' },
-        { label: '中型企业', value: '中型企业' },
-        { label: '小型企业', value: '小型企业' },
-        { label: '微型企业', value: '微型企业' },
-      ],
-      excelColumn: '企业规模划型',
+      options: ENTERPRISE_TYPE_FIELD_OPTIONS,
+      excelColumn: '企业类型',
     },
     {
-      id: 'establishedDate',
-      label: '成立日期',
-      section: '企业主体信息',
-      type: 'date',
+      id: 'contactName',
+      label: '联系人姓名',
+      section: '填报单位登记',
+      type: 'text',
       required: true,
-      placeholder: 'YYYY-MM-DD',
-      excelColumn: '成立日期',
+      maxLength: 30,
+      placeholder: '请输入填报联系人姓名',
+      excelColumn: '联系人姓名',
     },
     {
-      id: 'productCategory',
-      label: '主营产品类别',
-      section: '产品与经营指标',
-      type: 'select',
+      id: 'phone',
+      label: '联系电话',
+      section: '填报单位登记',
+      type: 'text',
       required: true,
-      placeholder: '请选择主营类别',
-      options: [
-        { label: '工业自动化仪表', value: '工业自动化仪表' },
-        { label: '科学测试分析仪器', value: '科学测试分析仪器' },
-        { label: '传感器与敏感元件', value: '传感器与敏感元件' },
-        { label: '智能检测装备', value: '智能检测装备' },
-        { label: '计量标准器具', value: '计量标准器具' },
-      ],
-      excelColumn: '主营产品类别',
+      maxLength: 11,
+      placeholder: '请输入 11 位手机号码',
+      excelColumn: '联系电话',
     },
     {
-      id: 'applicationDomains',
-      label: '主要应用领域',
-      section: '产品与经营指标',
-      type: 'checkbox',
+      id: 'productName',
+      label: '产品名称',
+      section: '产品及技术指标',
+      type: 'text',
       required: true,
-      options: [
-        { label: '智能制造', value: '智能制造' },
-        { label: '新能源与电力', value: '新能源与电力' },
-        { label: '生物医药与医疗器械', value: '生物医药与医疗器械' },
-        { label: '半导体与电子信息', value: '半导体与电子信息' },
-        { label: '航空航天与轨道交通', value: '航空航天与轨道交通' },
-      ],
-      excelColumn: '主要应用领域',
+      maxLength: 200,
+      placeholder: '请输入征集产品名称',
+      excelColumn: '产品名称',
     },
     {
-      id: 'annualRevenueWan',
-      label: '上年度主营业务收入',
-      section: '产品与经营指标',
-      type: 'number',
-      required: true,
-      min: 0,
-      max: 10000000,
-      precision: 2,
-      unit: '万元',
-      placeholder: '最多保留 2 位小数',
-      excelColumn: '上年度主营业务收入（万元）',
-    },
-    {
-      id: 'batchCapacityUnits',
-      label: '年产能力',
-      section: '产品与经营指标',
-      type: 'number',
+      id: 'productType',
+      label: '产品类型',
+      section: '产品及技术指标',
+      type: 'radio',
       required: false,
-      min: 0,
-      max: 100000000,
-      precision: 0,
-      unit: '台/套',
-      placeholder: '选填，非负整数',
-      excelColumn: '年产能力（台/套）',
+      options: PRODUCT_TYPE_FIELD_OPTIONS,
+      excelColumn: '产品类型',
     },
     {
-      id: 'coreSpecSummary',
-      label: '核心技术指标与应用说明',
-      section: '产品与经营指标',
+      id: 'category',
+      label: '所属环节',
+      section: '产品及技术指标',
+      type: 'select',
+      required: false,
+      options: MEDICAL_CATEGORY_FIELD_OPTIONS,
+      excelColumn: '所属环节',
+    },
+    {
+      id: 'supportingMachine',
+      label: '配套整机产品',
+      section: '产品及技术指标',
       type: 'textarea',
-      required: true,
-      maxLength: 2000,
-      placeholder: '测量范围、准确度等级或不确定度、执行标准编号及典型应用情况（2000 字以内）',
-      excelColumn: '核心技术指标与应用说明',
+      required: false,
+      maxLength: 300,
+      placeholder: '请输入该部件配套的整机装备名称',
+      excelColumn: '配套整机产品',
     },
     {
-      id: 'qualificationFiles',
-      label: '营业执照或检测报告附件',
-      section: '资质与证明附件',
+      id: EVIDENCE_ZIP_FIELD_ID,
+      label: '证明材料压缩包',
+      section: '证明材料附件',
       type: 'file',
-      required: true,
-      accept: ['image', 'pdf'],
-      maxCount: 3,
-      maxSizeMB: 20,
-      helpText: '支持 JPG、PNG、WebP 图片或 PDF 文档，最多 3 份，单份不超过 20 MB。',
-      excelColumn: '营业执照或检测报告附件',
+      required: false,
+      accept: ['zip'],
+      maxCount: 1,
+      maxSizeMB: 50,
+      helpText: '选填，支持上传 1 个 .zip 压缩包（最大 50 MB）。',
+      excelColumn: '证明材料压缩包',
     },
   ],
 };
+
+const WHOLE_CATEGORY_SET: ReadonlySet<string> = new Set(WHOLE_SUBFORM_CATEGORIES);
+const PART_CATEGORY_SET: ReadonlySet<string> = new Set(PART_CATEGORIES);
+const PRODUCT_TYPE_SET: ReadonlySet<string> = new Set(
+  PRODUCT_TYPE_OPTIONS.map((opt) => opt.value),
+);
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function hasTechnicalFieldsShape(val: unknown): val is TechnicalFields {
+  if (!isPlainObject(val)) {
+    return false;
+  }
+  for (const def of TECHNICAL_FIELD_DEFS) {
+    if (typeof val[def.key] !== 'string') {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 运行时类型守卫：用于管理后台、详情抽屉与 Excel 导出区分历史扁平演示数据与高端医疗装备正式征集数据。
+ */
+export function isMedicalSubmissionAnswers(
+  val: unknown,
+): val is MedicalSubmissionAnswers {
+  if (!isPlainObject(val)) {
+    return false;
+  }
+
+  if (
+    val.templateVersion !== undefined &&
+    val.templateVersion !== MEDICAL_TEMPLATE_VERSION
+  ) {
+    return false;
+  }
+
+  if (
+    typeof val.enterprise !== 'string' ||
+    typeof val.contactName !== 'string' ||
+    typeof val.phone !== 'string' ||
+    typeof val.productName !== 'string'
+  ) {
+    return false;
+  }
+
+  if (val.enterpriseType === 'whole') {
+    if (typeof val.productType !== 'string' || !PRODUCT_TYPE_SET.has(val.productType)) {
+      return false;
+    }
+    if (!hasTechnicalFieldsShape(val.whole)) {
+      return false;
+    }
+    if (!Array.isArray(val.subforms)) {
+      return false;
+    }
+    return val.subforms.every(
+      (item) =>
+        isPlainObject(item) &&
+        typeof item.category === 'string' &&
+        WHOLE_CATEGORY_SET.has(item.category) &&
+        hasTechnicalFieldsShape(item),
+    );
+  }
+
+  if (val.enterpriseType === 'part') {
+    if (typeof val.category !== 'string' || !PART_CATEGORY_SET.has(val.category)) {
+      return false;
+    }
+    if (typeof val.supportingMachine !== 'string') {
+      return false;
+    }
+    return hasTechnicalFieldsShape(val.part);
+  }
+
+  return false;
+}
 
 export function getPrimaryLabelField(template: FormTemplate): FieldSchema | undefined {
   return template.fields.find((field) => field.isPrimaryLabel === true);
@@ -152,26 +444,30 @@ export function extractPrimaryLabel(
   const candidateField =
     getPrimaryLabelField(template) ?? template.fields.find((field) => field.type === 'text');
 
-  if (!candidateField) {
-    return '未填写';
-  }
+  const candidateKeys = [
+    ...(candidateField ? [candidateField.id] : []),
+    'enterprise',
+    'companyName',
+  ];
 
-  const rawValue = answers[candidateField.id];
-  if (typeof rawValue === 'string') {
-    const cleaned = rawValue.replace(/[\r\n\t]+/g, ' ').trim();
-    return cleaned.length > 0 ? cleaned : '未填写';
-  }
-
-  if (typeof rawValue === 'number' && Number.isFinite(rawValue)) {
-    return String(rawValue);
-  }
-
-  if (Array.isArray(rawValue)) {
-    const parts = rawValue
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.replace(/[\r\n\t]+/g, ' ').trim())
-      .filter((item) => item.length > 0);
-    return parts.length > 0 ? parts.join('、') : '未填写';
+  for (const key of candidateKeys) {
+    const rawValue = answers[key];
+    if (typeof rawValue === 'string') {
+      const cleaned = rawValue.replace(/[\r\n\t]+/g, ' ').trim();
+      if (cleaned.length > 0) {
+        return cleaned;
+      }
+    } else if (typeof rawValue === 'number' && Number.isFinite(rawValue)) {
+      return String(rawValue);
+    } else if (Array.isArray(rawValue)) {
+      const parts = rawValue
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.replace(/[\r\n\t]+/g, ' ').trim())
+        .filter((item) => item.length > 0);
+      if (parts.length > 0) {
+        return parts.join('、');
+      }
+    }
   }
 
   return '未填写';

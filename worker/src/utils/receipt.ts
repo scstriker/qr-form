@@ -4,6 +4,13 @@ const SHANGHAI_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MAX_FILENAME_UTF8_BYTES = 180;
 const MAX_PRESERVED_EXTENSION_UTF8_BYTES = 24;
 const DEFAULT_FALLBACK_FILENAME = 'attachment';
+const DEFAULT_FALLBACK_ZIP_FILENAME = 'attachment.zip';
+const ZIP_EXTENSION_BYTES = 4; // ".zip"
+const ZIP_ONLY_ERROR_MESSAGE = '错误：仅允许上传 .zip 格式压缩包';
+
+export type ZipFileNameValidationResult =
+  | { valid: true; sanitizedName: string }
+  | { valid: false; error: string };
 
 interface ShanghaiDateParts {
   yyyy: string;
@@ -156,6 +163,52 @@ export function decodeAndSanitizeFileName(rawHeader: string | null | undefined):
     return DEFAULT_FALLBACK_FILENAME;
   }
   return truncated;
+}
+
+/**
+ * Validates that the raw upload filename (supporting `encodeURIComponent`) exists and ends
+ * strictly with `.zip` (case-insensitive), then strips control/path/Windows-illegal characters
+ * and truncates UTF-8 byte length to `<= 180` bytes while preserving the `.zip` suffix.
+ */
+export function validateAndSanitizeZipFileName(
+  rawHeader: string | null | undefined,
+): ZipFileNameValidationResult {
+  if (rawHeader == null || rawHeader.trim() === '') {
+    return { valid: false, error: ZIP_ONLY_ERROR_MESSAGE };
+  }
+
+  const decoded = safeDecodeUriComponentOnce(rawHeader);
+  // eslint-disable-next-line no-control-regex
+  const withoutControls = decoded.replace(/[\u0000-\u001f\u007f]/g, '');
+  const rawBasename = (withoutControls.split(/[/\\]/).pop() ?? '').trim();
+
+  if (rawBasename.length <= ZIP_EXTENSION_BYTES || !/\.zip$/i.test(rawBasename)) {
+    return { valid: false, error: ZIP_ONLY_ERROR_MESSAGE };
+  }
+
+  const rawStem = rawBasename.slice(0, -ZIP_EXTENSION_BYTES);
+  const sanitizedStem = rawStem
+    .replace(/[:*?"<>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (sanitizedStem === '' || /^\.+$/.test(sanitizedStem)) {
+    return { valid: true, sanitizedName: DEFAULT_FALLBACK_ZIP_FILENAME };
+  }
+
+  const encoder = new TextEncoder();
+  const maxStemBytes = MAX_FILENAME_UTF8_BYTES - ZIP_EXTENSION_BYTES;
+
+  if (encoder.encode(sanitizedStem).byteLength <= maxStemBytes) {
+    return { valid: true, sanitizedName: `${sanitizedStem}.zip` };
+  }
+
+  const truncatedStem = truncateUtf8ByCodePoints(sanitizedStem, maxStemBytes, encoder).trimEnd();
+  if (truncatedStem === '' || /^\.+$/.test(truncatedStem)) {
+    return { valid: true, sanitizedName: DEFAULT_FALLBACK_ZIP_FILENAME };
+  }
+
+  return { valid: true, sanitizedName: `${truncatedStem}.zip` };
 }
 
 export function buildR2ObjectKey(fileId: string, ext: string, nowMs?: number): string {

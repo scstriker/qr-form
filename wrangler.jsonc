@@ -5,13 +5,19 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "form.sensor-cloud.org", "custom_domain": true }
+    {
+      "pattern": "form.sensor-cloud.org",
+      "custom_domain": true
+    }
   ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/admin/api/*"]
+    "run_worker_first": [
+      "/api/*",
+      "/admin/api/*"
+    ]
   },
   "d1_databases": [
     {
@@ -31,12 +37,23 @@
     {
       "name": "UPLOAD_LIMIT",
       "namespace_id": "7101",
-      "simple": { "limit": 30, "period": 60 }
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
     },
     {
       "name": "SUBMIT_LIMIT",
       "namespace_id": "7102",
-      "simple": { "limit": 15, "period": 60 }
+      "simple": {
+        "limit": 15,
+        "period": 60
+      }
     }
-  ]
+  ],
+  "triggers": {
+    "crons": [
+      "0 * * * *"
+    ]
+  }
 }

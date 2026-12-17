@@ -8,6 +8,9 @@ import { ITEI_ANTD_THEME } from './theme/antd-theme';
 
 const LazyAdminPage = React.lazy(() => import('./admin/AdminPage'));
 
+const FILL_DOCUMENT_TITLE = '高端医疗装备产品征集';
+const ADMIN_DOCUMENT_TITLE = '管理后台 - 高端医疗装备产品征集';
+
 type AppRoute =
   | { kind: 'admin' }
   | { kind: 'fill'; slug: string }
@@ -50,6 +53,14 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  const route = useMemo(() => resolveRoute(pathname), [pathname]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title =
+      route.kind === 'admin' ? ADMIN_DOCUMENT_TITLE : FILL_DOCUMENT_TITLE;
+  }, [route.kind]);
+
   const handleGoDefaultForm = useCallback(() => {
     const defaultPath = `/f/${encodeURIComponent(FORM_TEMPLATE.defaultSlug)}`;
     if (typeof window !== 'undefined') {
@@ -58,15 +69,13 @@ export const App: React.FC = () => {
     setPathname(defaultPath);
   }, []);
 
-  const route = useMemo(() => resolveRoute(pathname), [pathname]);
-
   return (
     <ConfigProvider locale={zhCN} theme={ITEI_ANTD_THEME}>
       {route.kind === 'admin' ? (
         <Suspense
           fallback={
-            <AppShell title="管理工作台" variant="admin">
-              <div className="itei-panel">正在加载管理工作台</div>
+            <AppShell title={ADMIN_DOCUMENT_TITLE} variant="admin">
+              <div className="itei-panel">正在加载管理后台</div>
             </AppShell>
           }
         >
@@ -78,7 +87,7 @@ export const App: React.FC = () => {
         <AppShell title="页面不存在" variant="form">
           <div className="itei-panel" role="alert">
             <p style={{ margin: '0 0 16px' }}>
-              错误：未找到路径 {route.pathname}，请核对填报链接或重新扫描官方二维码。
+              错误：未找到路径 {route.pathname}，请核对填报链接或重新扫描二维码。
             </p>
             <button
               type="button"

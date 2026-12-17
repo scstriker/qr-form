@@ -1,28 +1,26 @@
-import React, { useCallback, useState } from 'react';
-import { Button } from 'antd';
-import type { SubmitReceiptResponse } from '../../shared/schema-types';
-import { AppShell } from '../components/AppShell';
-import { formatBeijingTime } from '../admin/utils/export-core';
-import { clearAllLocalFormCache } from './storage';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface ReceiptViewProps {
-  slug: string;
-  templateId: string;
-  title: string;
-  receipt: SubmitReceiptResponse;
-  onResetBlank: () => void;
+  receipt: string;
+  onReset: () => void;
+  seq?: number;
+  submittedAt?: number;
 }
 
-async function copyTextWithFallback(text: string): Promise<boolean> {
+async function copyReceiptToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall back to textarea copy
+      // Fall back to document.execCommand('copy') below.
     }
   }
-  if (typeof document === 'undefined') return false;
+
+  if (typeof document === 'undefined') {
+    return false;
+  }
+
   try {
     const textarea = document.createElement('textarea');
     textarea.value = text;
@@ -32,95 +30,106 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
     textarea.style.opacity = '0';
     document.body.appendChild(textarea);
     textarea.select();
-    const ok = document.execCommand('copy');
+    const copied = document.execCommand('copy');
     document.body.removeChild(textarea);
-    return ok;
+    return copied;
   } catch {
     return false;
   }
 }
 
-export const ReceiptView: React.FC<ReceiptViewProps> = ({
-  slug,
-  templateId,
-  title,
-  receipt,
-  onResetBlank,
-}) => {
-  const [feedbackText, setFeedbackText] = useState<string | null>(null);
-  const [cacheCleared, setCacheCleared] = useState<boolean>(false);
+export const ReceiptView: React.FC<ReceiptViewProps> = ({ receipt, onReset }) => {
+  const [copied, setCopied] = useState<boolean>(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCopyReceipt = useCallback(async () => {
-    const ok = await copyTextWithFallback(receipt.receipt);
-    setFeedbackText(ok ? '已复制回执号' : '请长按回执号手动复制');
-  }, [receipt.receipt]);
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
-  const handleClearCache = useCallback(() => {
-    clearAllLocalFormCache(slug, templateId);
-    setCacheCleared(true);
-    setFeedbackText('本机填报缓存已清空');
-  }, [slug, templateId]);
+  const handleCopy = useCallback(async () => {
+    const ok = await copyReceiptToClipboard(receipt);
+    if (ok) {
+      setCopied(true);
+      if (resetTimerRef.current !== null) {
+        clearTimeout(resetTimerRef.current);
+      }
+      resetTimerRef.current = setTimeout(() => {
+        resetTimerRef.current = null;
+        setCopied(false);
+      }, 2500);
+    }
+  }, [receipt]);
 
   return (
-    <AppShell title={title} variant="form" showBanner={true}>
-      <section className="itei-panel" style={{ maxWidth: 680, margin: '16px auto' }}>
-        <div className="itei-section-header">
-          <h2 className="itei-section-title">已收到填报信息</h2>
+    <section
+      className="itei-panel"
+      aria-labelledby="itei-receipt-title"
+      style={{ maxWidth: 680, margin: '16px auto' }}
+    >
+      <div className="itei-section-header">
+        <h2 id="itei-receipt-title" className="itei-section-title">
+          提交成功
+        </h2>
+      </div>
+
+      <div
+        style={{
+          marginTop: 16,
+          padding: '14px 16px',
+          border: '1px solid var(--border)',
+          backgroundColor: 'var(--surface-sunken)',
+        }}
+      >
+        <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 4 }}>回执号</div>
+        <div
+          className="code tabular-nums"
+          style={{
+            fontSize: 18,
+            lineHeight: '26px',
+            fontWeight: 700,
+            color: 'var(--ink)',
+            userSelect: 'all',
+            wordBreak: 'break-all',
+          }}
+        >
+          {receipt}
         </div>
+      </div>
 
-        <div style={{ display: 'grid', gap: 12 }}>
-          <div
-            style={{
-              background: 'var(--surface-sunken)',
-              border: '1px solid var(--border)',
-              padding: '12px 16px',
-            }}
+      <div className="itei-form-actions">
+        <div className="itei-form-actions__group">
+          <button
+            type="button"
+            className="itei-upload-btn"
+            onClick={() => void handleCopy()}
           >
-            <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 4 }}>回执号</div>
-            <div
-              className="code tabular-nums"
-              style={{ fontSize: 18, fontWeight: 700, userSelect: 'all' }}
-            >
-              {receipt.receipt}
-            </div>
-          </div>
-
-          <div
-            style={{
-              background: 'var(--surface-sunken)',
-              border: '1px solid var(--border)',
-              padding: '12px 16px',
-            }}
-          >
-            <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 4 }}>
-              提交时间（北京时间）
-            </div>
-            <div className="tabular-nums" style={{ fontSize: 15 }}>
-              {formatBeijingTime(receipt.submittedAt)}
-            </div>
-          </div>
-        </div>
-
-        {feedbackText && (
-          <div
-            role="status"
-            className="itei-notice-bar"
-            style={{ marginTop: 16, marginBottom: 0 }}
-          >
-            <span>{feedbackText}</span>
-          </div>
-        )}
-
-        <div style={{ marginTop: 20, display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          <Button type="primary" onClick={() => void handleCopyReceipt()}>
             复制回执号
-          </Button>
-          <Button onClick={handleClearCache} disabled={cacheCleared}>
-            清空本机缓存
-          </Button>
-          <Button onClick={onResetBlank}>返回空白填报页</Button>
+          </button>
+          {copied && (
+            <span
+              role="status"
+              aria-live="polite"
+              style={{ fontSize: 14, color: 'var(--ink-muted)' }}
+            >
+              已复制
+            </span>
+          )}
         </div>
-      </section>
-    </AppShell>
+
+        <button
+          type="button"
+          className="itei-upload-btn itei-upload-btn--primary"
+          onClick={onReset}
+        >
+          重新填报
+        </button>
+      </div>
+    </section>
   );
 };
+
+export default ReceiptView;

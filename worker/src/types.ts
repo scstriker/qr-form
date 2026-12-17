@@ -71,6 +71,16 @@ export type AppR2PutValue =
   | Blob
   | null;
 
+export interface AppR2Range {
+  offset?: number;
+  length?: number;
+  suffix?: number;
+}
+
+export interface AppR2GetOptions {
+  range?: AppR2Range;
+}
+
 export interface AppR2Object {
   readonly key: string;
   readonly size: number;
@@ -88,8 +98,19 @@ export interface AppR2ObjectBody extends AppR2Object {
 
 export interface AppR2Bucket {
   put(key: string, value: AppR2PutValue, options?: AppR2PutOptions): Promise<AppR2Object>;
-  get(key: string): Promise<AppR2ObjectBody | null>;
+  get(key: string, options?: AppR2GetOptions): Promise<AppR2ObjectBody | null>;
   delete(keys: string | string[]): Promise<void>;
+}
+
+export interface AppScheduledController {
+  readonly scheduledTime: number;
+  readonly cron: string;
+  noRetry(): void;
+}
+
+export interface AppExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException(): void;
 }
 
 export interface Env {

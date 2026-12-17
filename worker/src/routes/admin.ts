@@ -5,9 +5,11 @@ import type {
   AdminOverviewResponse,
   AdminSubmissionRow,
   AdminSubmissionsListResponse,
+  EnterpriseType,
   SubmissionAttachmentItem,
   SubmissionStatus,
 } from '../../../shared/schema-types';
+import { PROJECT_QUOTA_LIMIT_BYTES } from '../../../shared/template';
 import type { Env } from '../types';
 
 interface ConfigDbRow {
@@ -17,6 +19,12 @@ interface ConfigDbRow {
   is_open: number;
   closes_at: number | null;
   updated_at: number;
+}
+
+interface FilesAggregateDbRow {
+  used_bytes: number;
+  reserved_bytes: number;
+  orphan_count: number;
 }
 
 interface SubmissionDbRow {
@@ -47,7 +55,20 @@ interface FileMetadataDbRow {
   size_bytes: number;
 }
 
-const ORPHAN_TTL_SECONDS = 172_800; // 48 hours
+interface LockedDeletingFileDbRow {
+  file_id: string;
+  r2_key: string;
+  size_bytes: number;
+}
+
+export interface CleanupOrphanFilesResult {
+  deletedCount: number;
+  freedBytes: number;
+  failedCount: number;
+}
+
+export const ORPHAN_TTL_SECONDS = 86_400; // 24 hours
+const ORPHAN_BATCH_LIMIT = 100;
 const BEIJING_OFFSET_SEC = 8 * 3600;
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -73,14 +94,127 @@ function buildAsciiFallbackFilename(originalName: string): string {
 }
 
 /**
+ * Shared atomic orphan file cleanup routine used by both `POST /admin/api/v1/files/cleanup-orphans`
+ * and the hourly Cloudflare Cron trigger `scheduled()`.
+ *
+ * Covers three garbage categories (up to 100 items per invocation):
+ * 1) `status = 'deleting'` (previously interrupted R2 deletions pending retry);
+ * 2) `status = 'uploading' AND expires_at IS NOT NULL AND expires_at < nowSec` (expired reservations);
+ * 3) `status = 'ready' AND uploaded_at < nowSec - 86_400 AND NOT EXISTS (...)` (>24h unreferenced files).
+ *
+ * Uses an atomic `UPDATE files SET status = 'deleting' WHERE ... NOT EXISTS (...)` lock step via `json_each`
+ * so cleanup and concurrent form submissions can never both succeed on the same attachment.
+ */
+export async function cleanupOrphanFiles(
+  env: Env,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): Promise<CleanupOrphanFilesResult> {
+  const orphanCutoffSec = nowSec - ORPHAN_TTL_SECONDS;
+
+  // Step 1: Select at most 100 candidate file_ids across the 3 garbage categories
+  const candidateRes = await env.DB.prepare(
+    `SELECT file_id
+     FROM files
+     WHERE status = 'deleting'
+        OR (status = 'uploading' AND expires_at IS NOT NULL AND expires_at < ?1)
+        OR (
+          status = 'ready'
+          AND uploaded_at < ?2
+          AND NOT EXISTS (
+            SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
+          )
+        )
+     ORDER BY uploaded_at ASC
+     LIMIT ${ORPHAN_BATCH_LIMIT}`,
+  )
+    .bind(nowSec, orphanCutoffSec)
+    .all<{ file_id: string }>();
+
+  const candidateIds = (candidateRes.results ?? []).map((row) => row.file_id);
+  if (candidateIds.length === 0) {
+    return { deletedCount: 0, freedBytes: 0, failedCount: 0 };
+  }
+
+  const candidateIdsJson = JSON.stringify(candidateIds);
+
+  // Step 2: Atomically transition eligible candidates to status = 'deleting' while re-verifying NOT EXISTS
+  await env.DB.prepare(
+    `UPDATE files
+     SET status = 'deleting'
+     WHERE file_id IN (SELECT value FROM json_each(?1))
+       AND (
+         status = 'deleting'
+         OR (status = 'uploading' AND expires_at IS NOT NULL AND expires_at < ?2)
+         OR (
+           status = 'ready'
+           AND uploaded_at < ?3
+           AND NOT EXISTS (
+             SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
+           )
+         )
+       )`,
+  )
+    .bind(candidateIdsJson, nowSec, orphanCutoffSec)
+    .run();
+
+  // Step 3: Fetch candidates that are now actually locked in status = 'deleting'
+  const lockedRes = await env.DB.prepare(
+    `SELECT file_id, r2_key, size_bytes
+     FROM files
+     WHERE status = 'deleting'
+       AND file_id IN (SELECT value FROM json_each(?1))
+     ORDER BY uploaded_at ASC`,
+  )
+    .bind(candidateIdsJson)
+    .all<LockedDeletingFileDbRow>();
+
+  const lockedItems = lockedRes.results ?? [];
+  if (lockedItems.length === 0) {
+    return { deletedCount: 0, freedBytes: 0, failedCount: 0 };
+  }
+
+  // Step 4: Delete each object from R2 first; retain status='deleting' row in D1 if R2 delete throws
+  const deletedIds: string[] = [];
+  let freedBytes = 0;
+  let failedCount = 0;
+
+  for (const item of lockedItems) {
+    try {
+      await env.FILES_BUCKET.delete(item.r2_key);
+      deletedIds.push(item.file_id);
+      freedBytes += Number(item.size_bytes ?? 0);
+    } catch {
+      failedCount += 1;
+    }
+  }
+
+  // Step 5: Release D1 metadata and quota only for objects confirmed deleted from R2
+  if (deletedIds.length > 0) {
+    await env.DB.prepare(
+      `DELETE FROM files
+       WHERE status = 'deleting'
+         AND file_id IN (SELECT value FROM json_each(?1))`,
+    )
+      .bind(JSON.stringify(deletedIds))
+      .run();
+  }
+
+  return {
+    deletedCount: deletedIds.length,
+    freedBytes,
+    failedCount,
+  };
+}
+
+/**
  * Admin Read-Only Management Routes (`/admin/api/v1`).
  *
  * Strictly enforces:
  * - Read-only enterprise answers (zero endpoints mutating `submissions.answers_json`);
  * - Contract 3 D1 SQL rules: `json_each(?)` for all multi-ID queries/updates, `instr(..., ?) > 0`
- *   instead of wildcard `LIKE`, and 2-step cursor pagination without 1:N JOIN row loss;
- * - Contract 6 attachment headers (`nosniff`, strict `sandbox` CSP, `private, no-store`),
- *   preserving admin visibility for Recycle Bin attachments.
+ *   for substring search, pre-pagination `json_extract` enterpriseType filtering, and 2-step attachment hydration;
+ * - Contract 6 attachment headers (`nosniff`, strict `sandbox` CSP, `private, no-store`) and `status = 'ready'` gating,
+ *   preserving admin visibility for Recycle Bin attachments while blocking unverified `uploading`/`deleting` objects.
  */
 export function createAdminRoutes(): Hono<{
   Bindings: Env;
@@ -94,7 +228,7 @@ export function createAdminRoutes(): Hono<{
       Math.floor((nowSec + BEIJING_OFFSET_SEC) / 86_400) * 86_400 - BEIJING_OFFSET_SEC;
     const orphanCutoffSec = nowSec - ORPHAN_TTL_SECONDS;
 
-    const [activeRow, todayRow, deletedRow, bytesRow, orphanRow, configRow] = await Promise.all([
+    const [activeRow, todayRow, deletedRow, filesAggRow, configRow] = await Promise.all([
       c.env.DB.prepare(
         `SELECT COUNT(*) AS cnt FROM submissions WHERE status = 'active'`,
       ).first<{ cnt: number }>(),
@@ -107,18 +241,31 @@ export function createAdminRoutes(): Hono<{
         `SELECT COUNT(*) AS cnt FROM submissions WHERE status = 'deleted'`,
       ).first<{ cnt: number }>(),
       c.env.DB.prepare(
-        `SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM files`,
-      ).first<{ total_bytes: number }>(),
-      c.env.DB.prepare(
-        `SELECT COUNT(*) AS cnt
-         FROM files
-         WHERE uploaded_at < ?1
-           AND NOT EXISTS (
-             SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
-           )`,
+        `SELECT
+           COALESCE(SUM(CASE WHEN status = 'ready' THEN size_bytes ELSE 0 END), 0) AS used_bytes,
+           COALESCE(SUM(CASE WHEN status IN ('uploading', 'deleting') THEN size_bytes ELSE 0 END), 0) AS reserved_bytes,
+           COALESCE(
+             SUM(
+               CASE
+                 WHEN status = 'deleting'
+                   OR (status = 'uploading' AND expires_at IS NOT NULL AND expires_at < ?1)
+                   OR (
+                     status = 'ready'
+                     AND uploaded_at < ?2
+                     AND NOT EXISTS (
+                       SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
+                     )
+                   )
+                 THEN 1
+                 ELSE 0
+               END
+             ),
+             0
+           ) AS orphan_count
+         FROM files`,
       )
-        .bind(orphanCutoffSec)
-        .first<{ cnt: number }>(),
+        .bind(nowSec, orphanCutoffSec)
+        .first<FilesAggregateDbRow>(),
       c.env.DB.prepare(
         `SELECT slug, title, notice, is_open, closes_at, updated_at
          FROM collection_config
@@ -130,12 +277,22 @@ export function createAdminRoutes(): Hono<{
       return c.json({ code: 'CONFIG_MISSING', error: '错误：系统配置表尚未初始化' }, 500);
     }
 
+    const usedBytes = Number(filesAggRow?.used_bytes ?? 0);
+    const reservedBytes = Number(filesAggRow?.reserved_bytes ?? 0);
+    const totalFileBytes = usedBytes + reservedBytes;
+    const quotaLimitBytes = PROJECT_QUOTA_LIMIT_BYTES;
+    const remainingBytes = Math.max(0, PROJECT_QUOTA_LIMIT_BYTES - totalFileBytes);
+
     const overview: AdminOverviewResponse = {
       totalActive: Number(activeRow?.cnt ?? 0),
       todayActive: Number(todayRow?.cnt ?? 0),
       totalDeleted: Number(deletedRow?.cnt ?? 0),
-      totalFileBytes: Number(bytesRow?.total_bytes ?? 0),
-      orphanCandidateCount: Number(orphanRow?.cnt ?? 0),
+      totalFileBytes,
+      quotaLimitBytes,
+      usedBytes,
+      reservedBytes,
+      remainingBytes,
+      orphanCandidateCount: Number(filesAggRow?.orphan_count ?? 0),
       config: {
         slug: configRow.slug,
         title: configRow.title,
@@ -213,9 +370,25 @@ export function createAdminRoutes(): Hono<{
       return c.json({ code: 'INVALID_STATUS', error: '错误：无效的数据状态筛选值' }, 400);
     }
 
+    const rawEnterpriseType = (c.req.query('enterpriseType') ?? '').trim();
+    let enterpriseTypeFilter: 'all' | EnterpriseType;
+    if (rawEnterpriseType === '' || rawEnterpriseType === 'all') {
+      enterpriseTypeFilter = 'all';
+    } else if (rawEnterpriseType === 'whole' || rawEnterpriseType === 'part') {
+      enterpriseTypeFilter = rawEnterpriseType;
+    } else {
+      return c.json(
+        { code: 'INVALID_ENTERPRISE_TYPE', error: '错误：无效的企业类型筛选值' },
+        400,
+      );
+    }
+
     const q = (c.req.query('q') ?? '').trim();
     if (new TextEncoder().encode(q).byteLength > 128) {
-      return c.json({ code: 'QUERY_TOO_LONG', error: '错误：检索关键词长度不能超过 128 字节' }, 400);
+      return c.json(
+        { code: 'QUERY_TOO_LONG', error: '错误：检索关键词长度不能超过 128 字节' },
+        400,
+      );
     }
 
     const rawCursor = c.req.query('cursor');
@@ -259,8 +432,7 @@ export function createAdminRoutes(): Hono<{
             )?.max_seq ?? 0,
           );
 
-    // Step 1: Paginate `submissions` table ONLY (never LEFT JOIN submission_files + LIMIT)
-    // Uses `instr(...) > 0` exclusively (never wildcard LIKE, avoiding D1 50-byte pattern limit)
+    // Step 1: Paginate `submissions` ONLY with pre-pagination enterpriseType filter & instr() search
     const fetchLimit = limit + 1;
     const subRes = await c.env.DB.prepare(
       `SELECT seq, receipt, previous_receipt, answers_json, status, submitted_at, deleted_at
@@ -272,12 +444,13 @@ export function createAdminRoutes(): Hono<{
            OR instr(receipt, ?2) > 0
            OR (previous_receipt IS NOT NULL AND instr(previous_receipt, ?2) > 0)
          )
-         AND (?3 IS NULL OR seq < ?3)
-         AND seq <= ?4
+         AND (?3 = 'all' OR json_extract(answers_json, '$.enterpriseType') = ?3)
+         AND (?4 IS NULL OR seq < ?4)
+         AND seq <= ?5
        ORDER BY seq DESC
-       LIMIT ?5`,
+       LIMIT ?6`,
     )
-      .bind(rawStatus, q, cursor, effectiveMaxSeq, fetchLimit)
+      .bind(rawStatus, q, enterpriseTypeFilter, cursor, effectiveMaxSeq, fetchLimit)
       .all<SubmissionDbRow>();
 
     const allFetched = subRes.results ?? [];
@@ -400,11 +573,13 @@ export function createAdminRoutes(): Hono<{
       return c.json({ code: 'INVALID_FILE_ID', error: '错误：附件标识格式无效' }, 400);
     }
 
-    // Intentionally does NOT filter out Recycle Bin submissions so admin can verify deleted items
+    // Strict status = 'ready' check blocks unverified 'uploading' and locked 'deleting' rows,
+    // while keeping Recycle Bin submission attachments (whose files.status = 'ready') accessible to admin.
     const meta = await c.env.DB.prepare(
       `SELECT file_id, r2_key, original_name, mime_type, size_bytes
        FROM files
-       WHERE file_id = ?1`,
+       WHERE file_id = ?1
+         AND status = 'ready'`,
     )
       .bind(fileId)
       .first<FileMetadataDbRow>();
@@ -418,8 +593,9 @@ export function createAdminRoutes(): Hono<{
       return c.json({ code: 'OBJECT_NOT_FOUND', error: '错误：存储桶中未找到对应附件文件' }, 404);
     }
 
-    const isImage = meta.mime_type.startsWith('image/');
-    const forceDownload = c.req.query('download') === '1' || !isImage;
+    const isInlineSafeImage =
+      meta.mime_type.startsWith('image/') && meta.mime_type.toLowerCase() !== 'image/svg+xml';
+    const forceDownload = c.req.query('download') === '1' || !isInlineSafeImage;
 
     const headers = new Headers();
     headers.set('X-Content-Type-Options', 'nosniff');
@@ -456,55 +632,8 @@ export function createAdminRoutes(): Hono<{
   });
 
   router.post('/files/cleanup-orphans', async (c) => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const cutoffSec = nowSec - ORPHAN_TTL_SECONDS;
-
-    const candidatesRes = await c.env.DB.prepare(
-      `SELECT file_id, r2_key, size_bytes
-       FROM files
-       WHERE uploaded_at < ?1
-         AND NOT EXISTS (
-           SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
-         )
-       ORDER BY uploaded_at ASC
-       LIMIT 100`,
-    )
-      .bind(cutoffSec)
-      .all<{ file_id: string; r2_key: string; size_bytes: number }>();
-
-    const candidates = candidatesRes.results ?? [];
-    if (candidates.length === 0) {
-      return c.json({ deletedCount: 0, freedBytes: 0 }, 200);
-    }
-
-    const deletedIds: string[] = [];
-    let freedBytes = 0;
-
-    for (const item of candidates) {
-      try {
-        await c.env.FILES_BUCKET.delete(item.r2_key);
-        deletedIds.push(item.file_id);
-        freedBytes += Number(item.size_bytes ?? 0);
-      } catch {
-        // Keep D1 metadata row if R2 deletion failed so a subsequent cleanup can retry
-      }
-    }
-
-    if (deletedIds.length > 0) {
-      await c.env.DB.prepare(
-        `DELETE FROM files WHERE file_id IN (SELECT value FROM json_each(?1))`,
-      )
-        .bind(JSON.stringify(deletedIds))
-        .run();
-    }
-
-    return c.json(
-      {
-        deletedCount: deletedIds.length,
-        freedBytes,
-      },
-      200,
-    );
+    const result = await cleanupOrphanFiles(c.env);
+    return c.json(result, 200);
   });
 
   return router;

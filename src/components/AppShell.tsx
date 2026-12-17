@@ -4,28 +4,74 @@ export interface AppShellNavItem {
   key: string;
   label: string;
   active?: boolean;
-  onClick: () => void;
+  disabled?: boolean;
+  onClick?: () => void;
 }
 
 export interface AppShellProps {
-  title: string;
+  /** Page title; in 'form' mode defaults/locks to "高端医疗装备产品征集" (except 404 route) */
+  title?: string;
   variant?: 'form' | 'admin';
+  /** Deprecated decorative banner toggle; always suppressed in 'form' mode */
   showBanner?: boolean;
   navItems?: AppShellNavItem[];
+  activeNavKey?: string;
+  onNavChange?: (key: string) => void;
   headerActions?: React.ReactNode;
+  actions?: React.ReactNode;
+  /** Optional slot directly beneath header double rule (e.g. unnumbered 3-step bar) */
+  subHeader?: React.ReactNode;
+  /** Optional operational notice slot at top of main content container */
+  notice?: React.ReactNode;
+  /** Optional explicit footer; omitted by default to eliminate explanatory footer noise */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }
+
+const DEFAULT_FORM_TITLE = '高端医疗装备产品征集';
+const DEFAULT_ADMIN_TITLE = '高端医疗装备产品征集 · 管理工作台';
 
 export const AppShell: React.FC<AppShellProps> = ({
   title,
   variant = 'form',
-  showBanner = false,
   navItems,
+  activeNavKey,
+  onNavChange,
   headerActions,
+  actions,
+  subHeader,
+  notice,
+  footer,
   children,
 }) => {
+  const resolvedTitle =
+    variant === 'form'
+      ? title === '页面不存在'
+        ? '页面不存在'
+        : DEFAULT_FORM_TITLE
+      : title?.trim() || DEFAULT_ADMIN_TITLE;
+
+  const resolvedActions = headerActions ?? actions;
+  const hasNav = Array.isArray(navItems) && navItems.length > 0;
+
+  const handleNavClick = (item: AppShellNavItem) => {
+    if (item.disabled) return;
+    if (item.onClick) {
+      item.onClick();
+    } else if (onNavChange) {
+      onNavChange(item.key);
+    }
+  };
+
+  const isNavItemActive = (item: AppShellNavItem): boolean => {
+    if (typeof item.active === 'boolean') {
+      return item.active;
+    }
+    return activeNavKey !== undefined && item.key === activeNavKey;
+  };
+
   return (
-    <div className="itei-shell">
+    <div className={`itei-shell itei-shell--${variant}`}>
       <div className="itei-header-wrap">
         <header className="itei-header" role="banner">
           <div className="itei-header__brand">
@@ -33,47 +79,79 @@ export const AppShell: React.FC<AppShellProps> = ({
               src="/itei-logo.png"
               alt="机械工业仪器仪表综合技术经济研究所"
               className="itei-header__logo"
+              height={28}
+              decoding="async"
             />
           </div>
           <div className="itei-header__main">
-            <h1 className="itei-header__title" title={title}>
-              {title}
+            <h1 className="itei-header__title" title={resolvedTitle}>
+              {resolvedTitle}
             </h1>
-            {(navItems?.length || headerActions) ? (
+            {hasNav || resolvedActions ? (
               <div className="itei-header__right">
-                {navItems && navItems.length > 0 && (
+                {hasNav && (
                   <nav className="itei-header__nav" aria-label="视图切换">
-                    {navItems.map((item) => (
-                      <button
-                        key={item.key}
-                        type="button"
-                        className={`itei-header__nav-item${item.active ? ' is-active' : ''}`}
-                        aria-current={item.active ? 'page' : undefined}
-                        onClick={item.onClick}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
+                    {navItems.map((item) => {
+                      const active = isNavItemActive(item);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          disabled={item.disabled}
+                          className={`itei-header__nav-item${active ? ' is-active' : ''}`}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => handleNavClick(item)}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
                   </nav>
                 )}
-                {headerActions && <div className="itei-header__actions">{headerActions}</div>}
+                {resolvedActions && (
+                  <div className="itei-header__actions">{resolvedActions}</div>
+                )}
               </div>
             ) : null}
           </div>
         </header>
-        <div className="itei-header-rule" />
+        <div className="itei-header-rule" aria-hidden="true" />
+        {hasNav && (
+          <nav className="itei-mobile-nav" aria-label="移动端视图切换">
+            <div className="itei-mobile-nav__inner">
+              {navItems.map((item) => {
+                const active = isNavItemActive(item);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    disabled={item.disabled}
+                    className={`itei-mobile-nav__item${active ? ' is-active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => handleNavClick(item)}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
       </div>
 
-      {showBanner && (
-        <div className="itei-banner" aria-hidden="true">
-          <img
-            src="/itei-banner.webp"
-            alt=""
-            loading="lazy"
-            className="itei-banner__img"
-          />
+      {subHeader ? (
+        <div className="itei-subheader">
+          <div
+            className={`itei-subheader__inner ${
+              variant === 'admin'
+                ? 'itei-subheader__inner--admin'
+                : 'itei-subheader__inner--form'
+            }`}
+          >
+            {subHeader}
+          </div>
         </div>
-      )}
+      ) : null}
 
       <main className="itei-main">
         <div
@@ -81,16 +159,18 @@ export const AppShell: React.FC<AppShellProps> = ({
             variant === 'admin' ? 'itei-container--admin' : 'itei-container--form'
           }`}
         >
+          {notice}
           {children}
         </div>
       </main>
 
-      <footer className="itei-footer" role="contentinfo">
-        <div className="itei-footer__inner">
-          <span className="itei-footer__org">机械工业仪器仪表综合技术经济研究所（ITEI）</span>
-          <span>在线信息填报系统</span>
-        </div>
-      </footer>
+      {variant !== 'form' && footer ? (
+        <footer className="itei-footer" role="contentinfo">
+          <div className="itei-footer__inner">{footer}</div>
+        </footer>
+      ) : null}
     </div>
   );
 };
+
+export default AppShell;

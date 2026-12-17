@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as ExcelJSNamespace from 'exceljs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminSubmissionRow, PublicFormStatusResponse } from '../shared/schema-types';
@@ -129,14 +129,12 @@ describe('Contract 4 & 5: ExcelJS Binary Roundtrip, Anti-Ghost Draft Storage & W
     });
     expect(saver.isPending()).toBe(true);
 
-    // Simulate submit completing before the 30ms timer fires
     saver.cancel();
     clearDraft(slug, tplId);
 
     await new Promise((r) => setTimeout(r, 60));
     expect(loadAvailableDraft(slug, tplId)).toBeNull();
 
-    // Verify 24h draft & 72h snapshot TTL expiry
     const t0 = 1_800_000_000_000;
     saveDraftImmediate(slug, tplId, { answers: { companyName: '暂存草稿' }, files: [] }, t0);
     expect(loadAvailableDraft(slug, tplId, t0 + 23 * 3600 * 1000)?.answers.companyName).toBe('暂存草稿');
@@ -177,7 +175,6 @@ describe('Contract 4 & 5: ExcelJS Binary Roundtrip, Anti-Ghost Draft Storage & W
     expect(inputs[1]?.getAttribute('accept')).toBe('.pdf,application/pdf');
     cleanup();
 
-    // Seed both a 24h draft AND a 72h snapshot before mounting FillPage
     saveDraftImmediate('instrument-survey-2026', FORM_TEMPLATE.templateId, {
       answers: { companyName: '不应自动回填的草稿公司' },
       files: [],
@@ -201,14 +198,16 @@ describe('Contract 4 & 5: ExcelJS Binary Roundtrip, Anti-Ghost Draft Storage & W
       template: FORM_TEMPLATE,
     };
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(JSON.stringify(mockStatus), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
     );
 
-    render(<FillPage slug="instrument-survey-2026" />);
+    await act(async () => {
+      render(<FillPage slug="instrument-survey-2026" />);
+    });
 
     await waitFor(() => {
       expect(screen.getByText('恢复草稿')).toBeTruthy();
@@ -216,15 +215,18 @@ describe('Contract 4 & 5: ExcelJS Binary Roundtrip, Anti-Ghost Draft Storage & W
     });
 
     const companyInput = document.getElementById('field-input-companyName') as HTMLInputElement;
-    expect(companyInput.value).toBe(''); // Strictly 100% blank initially!
+    expect(companyInput.value).toBe('');
 
-    // Clicking manual recovery populates draft; BFCache pageshow(persisted=true) resets back to blank!
-    fireEvent.click(screen.getByText('恢复草稿'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('恢复草稿'));
+    });
     expect(companyInput.value).toBe('不应自动回填的草稿公司');
 
     const pageShowEvt = new Event('pageshow') as PageTransitionEvent;
     Object.defineProperty(pageShowEvt, 'persisted', { value: true });
-    window.dispatchEvent(pageShowEvt);
+    await act(async () => {
+      window.dispatchEvent(pageShowEvt);
+    });
 
     await waitFor(() => {
       expect(companyInput.value).toBe('');

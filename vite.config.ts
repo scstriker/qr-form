@@ -2,7 +2,6 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  cacheDir: '/tmp/itei-vite-cache',
   plugins: [react()],
   build: {
     target: ['es2020', 'chrome90', 'safari14'],

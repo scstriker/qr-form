@@ -2068,6 +2068,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           receipt={receiptMeta.receipt}
           seq={receiptMeta.seq}
           submittedAt={receiptMeta.submittedAt}
+          unitLabel={receiptMeta.unitLabel}
+          respondentTypeLabel={receiptMeta.respondentTypeLabel}
           onReset={handleReceiptReset}
         />
       ) : step === 1 ? (

@@ -317,9 +317,12 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     });
     expect(screen.queryByRole('navigation', { name: '填报流程步骤' })).toBeNull();
 
-    // 点击“重新填报”回到第 1 步且企业类型与企业名称全部清空
+    // 点击“重新填报”弹出二次确认，点击“确认重新填报”后回到第 1 步且企业类型与企业名称全部清空
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '重新填报' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确认重新填报/ }));
     });
 
     expect(document.getElementById('field-enterprise')).toBeNull();

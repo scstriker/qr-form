@@ -466,6 +466,8 @@ describe('Batch 2-C: ZipFileUpload, ReceiptView & purgeLegacyFillCaches', () => 
 
     const resetBtn = screen.getByRole('button', { name: '重新填报' });
     fireEvent.click(resetBtn);
+    expect(onReset).toHaveBeenCalledTimes(0);
+    fireEvent.click(screen.getByRole('button', { name: /确认重新填报/ }));
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 

@@ -518,3 +518,158 @@ describe('Batch 2 (TDD): 单行三主体入口、?side 折叠直达、左右双�
     ).toContain('错误：');
   });
 });
+
+import { ReceiptView } from '../src/fill/ReceiptView';
+
+describe('Batch 3 (TDD): 第 3 步核对页分段修改直跳与回执页打印保存及防误触重置', () => {
+  beforeEach(() => {
+    installUiTestShims();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('1. 核对页各区块均提供独立“修改”按钮直跳对应步骤，多条装备/配套展示序号小标题，且回执页透传提交单位与编号摘要', async () => {
+    mockOpenFormFetch();
+    window.history.replaceState(null, '', '/f/instrument-survey-2026?side=hospital');
+
+    await act(async () => {
+      renderAntd(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-hospitalName')!, {
+        target: { value: '首都医科大学附属北京安贞医院' },
+      });
+      fireEvent.change(document.getElementById('field-department')!, {
+        target: { value: '心脏外科' },
+      });
+      fireEvent.change(document.getElementById('field-expertName')!, {
+        target: { value: '周主任' },
+      });
+      fireEvent.change(document.getElementById('field-title')!, {
+        target: { value: '主任医师' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '13810002000' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-demands-0-equipmentName')!, {
+        target: { value: '经导管主动脉瓣置换术中三维超声系统' },
+      });
+      fireEvent.change(document.getElementById('field-demands-0-targetDisease')!, {
+        target: { value: '重度主动脉瓣狭窄微创介入手术导航' },
+      });
+      fireEvent.click(
+        within(document.getElementById('field-demands-0-currentOrigin')!).getByLabelText('暂未配置'),
+      );
+      fireEvent.change(document.getElementById('field-demands-0-futureRequirements')!, {
+        target: { value: '实时4D血流动力学成像与瓣环自动测量' },
+      });
+      fireEvent.click(
+        within(document.getElementById('field-demands-0-willingToTrial')!).getByLabelText('愿意'),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+    });
+
+    const regReview = screen.getByRole('region', { name: '填报信息核对' });
+    const demandReview = screen.getByRole('region', { name: '装备需求核对' });
+    expect(demandReview.textContent).toContain('攻关装备 1 · 经导管主动脉瓣置换术中三维超声系统');
+    expect(demandReview.textContent).toContain('未填写');
+
+    // 点击“填报信息核对”右上角“修改”直接跳回第 1 步
+    await act(async () => {
+      fireEvent.click(within(regReview).getByRole('button', { name: '修改' }));
+    });
+    expect(document.getElementById('field-hospitalName')).toBeTruthy();
+
+    // 重新进入核对页并提交，验证回执页展示填报单位摘要与提交编号
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('F261219-UX0001')).toBeTruthy();
+      expect(document.body.textContent).toContain('首都医科大学附属北京安贞医院');
+      expect(document.body.textContent).toContain('501');
+    });
+  });
+
+  it('2. ReceiptView 主推“复制回执号 + 打印 / 保存回执”，剪贴板受阻时给出手动复制提示，且“重新填报”必须经二次确认防误触', async () => {
+    const onReset = vi.fn();
+    const printSpy = vi.fn();
+    Object.defineProperty(window, 'print', {
+      value: printSpy,
+      writable: true,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard blocked')) },
+      configurable: true,
+    });
+    Object.defineProperty(document, 'execCommand', { value: vi.fn().mockReturnValue(false), configurable: true, writable: true });
+
+    await act(async () => {
+      renderAntd(
+        <ReceiptView
+          receipt="F261219-PRINT01"
+          seq={88}
+          submittedAt={1_797_700_000}
+          unitLabel="北京测试精密仪器有限公司"
+          respondentTypeLabel="整机企业"
+          onReset={onReset}
+        />,
+      );
+    });
+
+    // 1) 打印 / 保存回执触发 window.print()
+    const printBtn = screen.getByRole('button', { name: '打印 / 保存回执' });
+    await act(async () => {
+      fireEvent.click(printBtn);
+    });
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    // 2) 剪贴板失败时显示手动复制兜底提示
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '复制回执号' }));
+    });
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('请手动选中上方回执号复制');
+    });
+
+    // 3) 点击“重新填报”弹出二次确认，点取消不触发 onReset，点确认重新填报才触发 onReset
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '重新填报' }));
+    });
+    expect(onReset).toHaveBeenCalledTimes(0);
+    expect(screen.getByText(/确认清空当前回执并重新填报/)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    });
+    expect(onReset).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '重新填报' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确认重新填报/ }));
+    });
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+});

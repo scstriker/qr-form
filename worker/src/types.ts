@@ -113,12 +113,29 @@ export interface AppExecutionContext {
   passThroughOnException(): void;
 }
 
+export interface IdentityAccount {
+  id: string;
+  username: string | null;
+  email: string;
+  role: string;
+  active: boolean;
+}
+
+export interface IdentityDirectoryService {
+  getAccountBySession(cookie: string): Promise<IdentityAccount | null>;
+  getAccountByEmail(email: string): Promise<IdentityAccount | null>;
+}
+
 export interface Env {
   ASSETS?: AssetsFetcher;
   DB: AppD1Database;
   FILES_BUCKET: AppR2Bucket;
   UPLOAD_LIMIT?: RateLimitBinding;
   SUBMIT_LIMIT?: RateLimitBinding;
+  LOGIN_LIMIT?: RateLimitBinding;
+  IDENTITY?: IdentityDirectoryService;
+  AUTH_SERVICE?: AssetsFetcher;
+  ITEINAV_AUTH_ORIGIN?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
   ADMIN_EMAIL?: string;

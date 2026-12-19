@@ -49,6 +49,25 @@
         "limit": 15,
         "period": 60
       }
+    },
+    {
+      "name": "LOGIN_LIMIT",
+      "namespace_id": "7103",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    }
+  ],
+  "services": [
+    {
+      "binding": "IDENTITY",
+      "service": "iteinav-identity",
+      "entrypoint": "IdentityDirectory"
+    },
+    {
+      "binding": "AUTH_SERVICE",
+      "service": "iteinav-identity"
     }
   ],
   "triggers": {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Dropdown, Input, Popconfirm, Popover, Radio, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type {
+  AdminAuthSessionResponse,
   AdminOverviewResponse,
   AdminSubmissionRow,
   AdminSubmissionsListResponse,
@@ -146,6 +147,14 @@ function resolveProductSummary(row: AdminSubmissionRow): {
   return { primary: fallbackProduct, secondary: null };
 }
 
+type AdminAuthState = 'checking' | 'unauthenticated' | 'forbidden' | 'authenticated';
+
+function ensureErrorPrefix(message: string | undefined, fallback: string): string {
+  const trimmed = message?.trim();
+  if (!trimmed) return fallback;
+  return trimmed.startsWith('错误：') ? trimmed : `错误：${trimmed}`;
+}
+
 export function AdminPage(): React.ReactElement {
   const template = FORM_TEMPLATE;
 
@@ -161,8 +170,17 @@ export function AdminPage(): React.ReactElement {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const [authState, setAuthState] = useState<AdminAuthState>('checking');
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const [loginEmail, setLoginEmail] = useState<string>('');
+  const [loginPassword, setLoginPassword] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [loginSubmitting, setLoginSubmitting] = useState<boolean>(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
 
   const [selectedSeqs, setSelectedSeqs] = useState<number[]>([]);
   const [drawerRow, setDrawerRow] = useState<AdminSubmissionRow | null>(null);
@@ -176,6 +194,28 @@ export function AdminPage(): React.ReactElement {
   const [cleaningOrphans, setCleaningOrphans] = useState<boolean>(false);
 
   const requestSeqRef = useRef<number>(0);
+
+  const resetToLogin = useCallback((notice: string | null) => {
+    requestSeqRef.current += 1;
+    setAuthState('unauthenticated');
+    setAuthError(null);
+    setLoginError(notice);
+    setAdminEmail(null);
+    setOverview(null);
+    setRows([]);
+    setNextCursor(null);
+    setPinnedMaxSeq(null);
+    setSelectedSeqs([]);
+    setDrawerRow(null);
+    setPublishOpen(false);
+    setQuotaPopoverOpen(false);
+    setStatusNotice(null);
+    setLoading(false);
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    resetToLogin('错误：登录会话已过期，请重新登录');
+  }, [resetToLogin]);
 
   const loadOverviewAndFirstPage = useCallback(
     async (
@@ -211,19 +251,52 @@ export function AdminPage(): React.ReactElement {
 
         if (token !== requestSeqRef.current) return;
 
-        if (
-          ovRes.status === 401 ||
-          ovRes.status === 403 ||
-          listRes.status === 401 ||
-          listRes.status === 403
-        ) {
-          const errBody = (await ovRes.json().catch(() => ({}))) as { error?: string };
-          setAuthError(
-            errBody.error || '错误：未检测到管理员权限，请通过 Cloudflare Access 登录授权邮箱',
-          );
+        if (ovRes.status === 401 || listRes.status === 401) {
+          const authFailedRes = ovRes.status === 401 ? ovRes : listRes;
+          const errBody = (await authFailedRes.json().catch(() => ({}))) as {
+            code?: string;
+            error?: string;
+          };
+          const expiredNotice =
+            errBody.code === 'INVALID_SESSION' || errBody.code === 'SESSION_EXPIRED'
+              ? '错误：登录会话已过期，请重新登录'
+              : null;
+          setAuthState('unauthenticated');
+          setAuthError(null);
+          setLoginError(expiredNotice);
+          setAdminEmail(null);
+          setOverview(null);
           setRows([]);
           setNextCursor(null);
           setPinnedMaxSeq(null);
+          setSelectedSeqs([]);
+          setDrawerRow(null);
+          setPublishOpen(false);
+          setQuotaPopoverOpen(false);
+          return;
+        }
+
+        if (ovRes.status === 403 || listRes.status === 403) {
+          const forbiddenRes = ovRes.status === 403 ? ovRes : listRes;
+          const errBody = (await forbiddenRes.json().catch(() => ({}))) as {
+            code?: string;
+            error?: string;
+          };
+          setAuthState('forbidden');
+          setAuthError(
+            ensureErrorPrefix(
+              errBody.error,
+              '错误：当前账号无管理后台访问权限，请切换授权管理员账号',
+            ),
+          );
+          setOverview(null);
+          setRows([]);
+          setNextCursor(null);
+          setPinnedMaxSeq(null);
+          setSelectedSeqs([]);
+          setDrawerRow(null);
+          setPublishOpen(false);
+          setQuotaPopoverOpen(false);
           return;
         }
 
@@ -231,7 +304,9 @@ export function AdminPage(): React.ReactElement {
           const errBody = (
             await (!ovRes.ok ? ovRes : listRes).json().catch(() => ({}))
           ) as { error?: string };
-          setStatusNotice(errBody.error || '错误：读取后台汇总数据失败，请刷新重试');
+          setStatusNotice(
+            ensureErrorPrefix(errBody.error, '错误：读取后台汇总数据失败，请刷新重试'),
+          );
           return;
         }
 
@@ -240,7 +315,12 @@ export function AdminPage(): React.ReactElement {
 
         if (token !== requestSeqRef.current) return;
 
+        setAuthState('authenticated');
+        setLoginError(null);
         setOverview(ovData);
+        if (typeof ovData.adminEmail === 'string' && ovData.adminEmail.trim()) {
+          setAdminEmail(ovData.adminEmail.trim());
+        }
         setRows(listData.items ?? []);
         setNextCursor(listData.nextCursor ?? null);
         setPinnedMaxSeq(
@@ -265,6 +345,80 @@ export function AdminPage(): React.ReactElement {
   useEffect(() => {
     void loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType);
   }, [appliedQuery, enterpriseType, loadOverviewAndFirstPage, viewStatus]);
+
+  const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (loginSubmitting) return;
+
+    const email = loginEmail.trim();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setLoginError('错误：请输入有效的管理员邮箱');
+      return;
+    }
+    if (!loginPassword) {
+      setLoginError('错误：请输入登录密码');
+      return;
+    }
+
+    setLoginSubmitting(true);
+    setLoginError(null);
+    try {
+      const res = await fetch('/admin/api/v1/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: loginPassword }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as Partial<AdminAuthSessionResponse> & {
+        code?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        const fallback =
+          res.status === 429
+            ? '错误：尝试次数过多，请稍后再试'
+            : res.status === 403
+              ? '错误：该账号无管理后台访问权限'
+              : '错误：邮箱或密码错误，请重新输入';
+        setLoginError(ensureErrorPrefix(body.error, fallback));
+        return;
+      }
+
+      setLoginPassword('');
+      setShowPassword(false);
+      setLoginError(null);
+      setAuthError(null);
+      if (typeof body.email === 'string' && body.email.trim()) {
+        setAdminEmail(body.email.trim());
+      } else {
+        setAdminEmail(email);
+      }
+      setAuthState('authenticated');
+      await loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType);
+    } catch {
+      setLoginError('错误：网络异常，无法连接登录服务');
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await fetch('/admin/api/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => undefined);
+    } finally {
+      setLoggingOut(false);
+      setLoginPassword('');
+      setShowPassword(false);
+      resetToLogin(null);
+    }
+  };
 
   const handleLoadMore = async () => {
     if (nextCursor === null || loadingMore) return;
@@ -291,6 +445,10 @@ export function AdminPage(): React.ReactElement {
       const res = await fetch(`/admin/api/v1/submissions?${params.toString()}`, {
         credentials: 'same-origin',
       });
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       if (res.ok) {
         const data = (await res.json()) as AdminSubmissionsListResponse;
         setRows((prev) => {
@@ -326,9 +484,14 @@ export function AdminPage(): React.ReactElement {
           body: JSON.stringify({ seqs, status: nextStatus }),
         });
 
+        if (res.status === 401) {
+          handleSessionExpired();
+          return;
+        }
+
         if (!res.ok) {
           const err = (await res.json().catch(() => ({}))) as { error?: string };
-          setStatusNotice(err.error || '错误：更新记录状态失败');
+          setStatusNotice(ensureErrorPrefix(err.error, '错误：更新记录状态失败'));
           return;
         }
 
@@ -345,7 +508,14 @@ export function AdminPage(): React.ReactElement {
         setStatusNotice('错误：网络异常，更新记录状态失败');
       }
     },
-    [appliedQuery, drawerRow, enterpriseType, loadOverviewAndFirstPage, viewStatus],
+    [
+      appliedQuery,
+      drawerRow,
+      enterpriseType,
+      handleSessionExpired,
+      loadOverviewAndFirstPage,
+      viewStatus,
+    ],
   );
 
   const handleCleanupOrphans = async () => {
@@ -356,9 +526,15 @@ export function AdminPage(): React.ReactElement {
         method: 'POST',
         credentials: 'same-origin',
       });
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
-        setStatusNotice(err.error || '错误：清理超 24 小时未提交附件失败');
+        setStatusNotice(
+          ensureErrorPrefix(err.error, '错误：清理超 24 小时未提交附件失败'),
+        );
         return;
       }
       const body = (await res.json()) as { deletedCount: number; freedBytes: number };
@@ -754,54 +930,157 @@ export function AdminPage(): React.ReactElement {
       : '已暂停'
     : '收集设置';
 
+  const headerActions =
+    authState === 'unauthenticated' || authState === 'forbidden' ? undefined : (
+      <>
+        <button
+          type="button"
+          className="itei-header-btn"
+          onClick={() => setPublishOpen(true)}
+          disabled={!overview}
+        >
+          <span
+            className={
+              isCollectingOpen
+                ? 'itei-header-status-dot'
+                : 'itei-header-status-dot itei-header-status-dot--paused'
+            }
+            aria-hidden="true"
+          />
+          <span>{collectingLabel} · 收集设置与二维码</span>
+        </button>
+        <Popover
+          open={quotaPopoverOpen}
+          onOpenChange={setQuotaPopoverOpen}
+          trigger="click"
+          placement="bottomRight"
+          content={renderQuotaRegionContent('itei-quota-panel')}
+        >
+          <button type="button" className="itei-header-btn">
+            附件空间（已用 {formatBytesText(quotaMetrics.usedBytes)}）
+          </button>
+        </Popover>
+        <button
+          type="button"
+          className="itei-header-btn"
+          onClick={() =>
+            void loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType)
+          }
+        >
+          刷新
+        </button>
+        {adminEmail ? (
+          <span className="itei-header-account" title={adminEmail}>
+            {adminEmail}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className="itei-header-btn"
+          disabled={loggingOut}
+          onClick={() => void handleLogout()}
+        >
+          {loggingOut ? '正在退出…' : '退出登录'}
+        </button>
+      </>
+    );
+
   return (
     <AppShell
       title="高端医疗装备征集与需求调研 · 管理后台"
       variant="admin"
-      headerActions={
-        <>
-          <button
-            type="button"
-            className="itei-header-btn"
-            onClick={() => setPublishOpen(true)}
-            disabled={!overview}
-          >
-            <span
-              className={
-                isCollectingOpen
-                  ? 'itei-header-status-dot'
-                  : 'itei-header-status-dot itei-header-status-dot--paused'
-              }
-              aria-hidden="true"
-            />
-            <span>{collectingLabel} · 收集设置与二维码</span>
-          </button>
-          <Popover
-            open={quotaPopoverOpen}
-            onOpenChange={setQuotaPopoverOpen}
-            trigger="click"
-            placement="bottomRight"
-            content={renderQuotaRegionContent('itei-quota-panel')}
-          >
-            <button type="button" className="itei-header-btn">
-              附件空间（已用 {formatBytesText(quotaMetrics.usedBytes)}）
-            </button>
-          </Popover>
-          <button
-            type="button"
-            className="itei-header-btn"
-            onClick={() =>
-              void loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType)
-            }
-          >
-            刷新
-          </button>
-        </>
-      }
+      headerActions={headerActions}
     >
-      {authError ? (
+      {authState === 'unauthenticated' ? (
+        <div className="itei-admin-login-wrap">
+          <section className="itei-admin-login" aria-labelledby="admin-login-title">
+            <div>
+              <h2 id="admin-login-title" className="itei-admin-login__title">
+                管理后台登录
+              </h2>
+              <p className="itei-admin-login__subtitle">
+                请使用统一身份账号登录（仅限授权管理员）
+              </p>
+            </div>
+
+            {loginError ? (
+              <div
+                className="itei-notice-bar itei-notice-bar--error itei-admin-login__alert"
+                role="alert"
+              >
+                <span>{loginError}</span>
+              </div>
+            ) : null}
+
+            <form
+              className="itei-admin-login__form"
+              onSubmit={(e) => void handleLoginSubmit(e)}
+              noValidate
+            >
+              <div className="itei-admin-login__field">
+                <label htmlFor="admin-login-email" className="itei-admin-login__label">
+                  管理员邮箱
+                </label>
+                <input
+                  id="admin-login-email"
+                  name="email"
+                  type="email"
+                  autoComplete="username"
+                  className="itei-admin-login__input"
+                  placeholder="请输入授权管理员邮箱"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  disabled={loginSubmitting}
+                />
+              </div>
+
+              <div className="itei-admin-login__field">
+                <label htmlFor="admin-login-password" className="itei-admin-login__label">
+                  登录密码
+                </label>
+                <div className="itei-admin-login__password-row">
+                  <input
+                    id="admin-login-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    className="itei-admin-login__input"
+                    placeholder="请输入登录密码"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    disabled={loginSubmitting}
+                  />
+                  <button
+                    type="button"
+                    className="itei-admin-login__toggle-btn"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    disabled={loginSubmitting}
+                  >
+                    {showPassword ? '隐藏密码' : '显示密码'}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="itei-admin-login__submit"
+                disabled={loginSubmitting}
+              >
+                {loginSubmitting ? '正在登录…' : '登录管理后台'}
+              </button>
+            </form>
+          </section>
+        </div>
+      ) : authState === 'forbidden' || authError ? (
         <div className="itei-notice-bar itei-notice-bar--error" role="alert">
-          <span>{authError}</span>
+          <div>
+            <div>{authError || '错误：当前账号无管理后台访问权限'}</div>
+            <div className="itei-admin-forbidden-actions">
+              <Button disabled={loggingOut} onClick={() => void handleLogout()}>
+                {loggingOut ? '正在切换…' : '切换账号重新登录'}
+              </Button>
+            </div>
+          </div>
         </div>
       ) : (
         <>

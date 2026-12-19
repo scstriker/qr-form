@@ -3,6 +3,7 @@ import type { FormTemplate } from '../../shared/schema-types';
 import { FORM_TEMPLATE } from '../../shared/template';
 import { requireAdminAccess } from './middleware/access';
 import { cleanupOrphanFiles, createAdminRoutes } from './routes/admin';
+import { createAdminAuthRoutes } from './routes/admin-auth';
 import { createPublicRoutes } from './routes/public';
 import type { AppExecutionContext, AppScheduledController, Env } from './types';
 
@@ -24,6 +25,7 @@ export function createApp(template: FormTemplate = FORM_TEMPLATE): Hono<{ Bindin
 
   app.route('/api/v1', createPublicRoutes(template));
 
+  app.route('/admin/api/v1/auth', createAdminAuthRoutes());
   app.use('/admin/api/*', requireAdminAccess);
   app.route('/admin/api/v1', createAdminRoutes());
 

@@ -220,7 +220,7 @@ export function createAdminRoutes(): Hono<{
   Bindings: Env;
   Variables: { adminEmail: string };
 }> {
-  const router = new Hono<{ Bindings: Env; Variables: { adminEmail: string } }>();
+  const router = new Hono<{ Bindings: Env; Variables: { adminEmail: string; adminAuthMode?: 'session' | 'access' } }>();
 
   router.get('/overview', async (c) => {
     const nowSec = Math.floor(Date.now() / 1000);
@@ -293,6 +293,8 @@ export function createAdminRoutes(): Hono<{
       reservedBytes,
       remainingBytes,
       orphanCandidateCount: Number(filesAggRow?.orphan_count ?? 0),
+      adminEmail: c.get('adminEmail') ?? null,
+      authMode: c.get('adminAuthMode') ?? 'access',
       config: {
         slug: configRow.slug,
         title: configRow.title,

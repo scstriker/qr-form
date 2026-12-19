@@ -307,6 +307,15 @@ export interface AdminOverviewResponse {
   remainingBytes: number;
   orphanCandidateCount: number;
   config: AdminCollectionConfig;
+  adminEmail?: string | null;
+  authMode?: 'session' | 'access';
+}
+
+export interface AdminAuthSessionResponse {
+  authenticated: true;
+  email: string;
+  username?: string | null;
+  authMode?: 'session' | 'access';
 }
 
 export interface AdminSubmissionsListResponse {

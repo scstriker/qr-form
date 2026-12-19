@@ -1370,6 +1370,177 @@ table.itei-review-table {
   background-color: var(--brand-red);
 }
 
+/* 9b. Admin Login Card & Header Account Display (Batch 5) */
+.itei-header-account {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-regular);
+}
+
+.itei-admin-login-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-7) var(--space-4);
+  width: 100%;
+}
+
+.itei-admin-login {
+  width: 100%;
+  max-width: 460px;
+  padding: var(--space-6) var(--space-5);
+  background-color: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-none);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.itei-admin-login__title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-bold);
+  color: var(--brand-navy);
+}
+
+.itei-admin-login__subtitle {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-regular);
+  color: var(--ink-muted);
+}
+
+.itei-admin-login__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.itei-admin-login__field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.itei-admin-login__label {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-bold);
+  color: var(--ink);
+}
+
+.itei-admin-login__input {
+  width: 100%;
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-regular);
+  box-shadow: none;
+}
+
+.itei-admin-login__input:hover:not(:disabled) {
+  border-color: var(--brand-navy);
+}
+
+.itei-admin-login__password-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.itei-admin-login__password-row .itei-admin-login__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.itei-admin-login__toggle-btn {
+  flex: 0 0 auto;
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  color: var(--brand-navy);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-bold);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.itei-admin-login__toggle-btn:hover:not(:disabled) {
+  background-color: var(--info-bg);
+  border-color: var(--brand-navy);
+}
+
+.itei-admin-login__toggle-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.itei-admin-login__submit {
+  width: 100%;
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--brand-navy);
+  border-radius: var(--radius-sm);
+  background-color: var(--brand-navy);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-bold);
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.itei-admin-login__submit:hover:not(:disabled) {
+  background-color: var(--brand-navy-deep);
+  border-color: var(--brand-navy-deep);
+}
+
+.itei-admin-login__submit:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.itei-admin-login__alert {
+  margin-bottom: 0;
+}
+
+.itei-admin-forbidden-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
 /* 10. Operational Notice Bars (Clean 1px Full Border — Zero Left Stripe) */
 .itei-notice-stack {
   display: flex;

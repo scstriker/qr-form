@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../types';
 
 export function createRateLimitMiddleware(
-  bindingKey: 'UPLOAD_LIMIT' | 'SUBMIT_LIMIT',
+  bindingKey: 'UPLOAD_LIMIT' | 'SUBMIT_LIMIT' | 'LOGIN_LIMIT',
 ): MiddlewareHandler<{ Bindings: Env }> {
   return async (c, next) => {
     const limiter = c.env?.[bindingKey];

@@ -231,6 +231,19 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     expect((await get('auth/session')).status).toBe(401);
   });
 
+  it('requests Access sign-out even when the browser also holds a local session', async () => {
+    const origin = 'https://form.sensor-cloud.org';
+    const assertion = await harness.signAdminToken({ email: TEST_ADMIN_EMAIL });
+    for (const cookie of ['', '__Secure-iteiform_session=expired']) {
+      const response = await app.fetch(new Request(origin + '/admin/api/v1/auth/logout', {
+        method: 'POST',
+        headers: { Origin: origin, Cookie: cookie, 'Cf-Access-Jwt-Assertion': assertion },
+      }), env);
+      expect(await response.json()).toEqual({ ok: true, logoutAccess: true });
+      expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+    }
+  });
+
   it('configures LOGIN_LIMIT and ITEINav service bindings in strict JSON wrangler.jsonc', () => {
     const raw = fs.readFileSync(path.resolve(__dirname, '../wrangler.jsonc'), 'utf8');
     const config = JSON.parse(raw) as {

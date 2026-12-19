@@ -3,6 +3,7 @@ import { ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { FORM_TEMPLATE } from '../shared/template';
 import { AppShell } from './components/AppShell';
+import { LoginOptions } from './admin/LoginOptions';
 import { FillPage } from './fill/FillPage';
 import { ITEI_ANTD_THEME } from './theme/antd-theme';
 
@@ -12,12 +13,15 @@ const FILL_DOCUMENT_TITLE = '高端医疗装备征集与需求调研';
 const ADMIN_DOCUMENT_TITLE = '管理后台 - 高端医疗装备征集与需求调研';
 
 type AppRoute =
+  | { kind: 'login' }
   | { kind: 'admin' }
   | { kind: 'fill'; slug: string }
   | { kind: 'not-found'; pathname: string };
 
 function resolveRoute(rawPathname: string): AppRoute {
   const pathname = rawPathname || '/';
+
+  if (pathname === '/login' || pathname === '/login/') return { kind: 'login' };
 
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {
     return { kind: 'admin' };
@@ -58,7 +62,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.title =
-      route.kind === 'admin' ? ADMIN_DOCUMENT_TITLE : FILL_DOCUMENT_TITLE;
+      route.kind === 'admin' || route.kind === 'login' ? ADMIN_DOCUMENT_TITLE : FILL_DOCUMENT_TITLE;
   }, [route.kind]);
 
   const handleGoDefaultForm = useCallback(() => {
@@ -71,7 +75,7 @@ export const App: React.FC = () => {
 
   return (
     <ConfigProvider locale={zhCN} theme={ITEI_ANTD_THEME}>
-      {route.kind === 'admin' ? (
+      {route.kind === 'login' ? <LoginOptions /> : route.kind === 'admin' ? (
         <Suspense
           fallback={
             <AppShell title={ADMIN_DOCUMENT_TITLE} variant="admin">
@@ -79,7 +83,7 @@ export const App: React.FC = () => {
             </AppShell>
           }
         >
-          <LazyAdminPage />
+          <LazyAdminPage passwordLogin={/^\/admin\/login\/?$/.test(pathname)} />
         </Suspense>
       ) : route.kind === 'fill' ? (
         <FillPage slug={route.slug} />

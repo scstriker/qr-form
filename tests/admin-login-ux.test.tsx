@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { AdminPage } from '../src/admin/AdminPage';
+import { App } from '../src/App';
 import { MEDICAL_TEMPLATE_VERSION } from '../shared/template';
 import type {
   AdminOverviewResponse,
@@ -122,7 +123,8 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
 
     const heading = await screen.findByRole('heading', { name: '管理后台登录' });
     expect(heading).toBeTruthy();
-    expect(screen.getByText('请使用统一身份账号登录（仅限授权管理员）')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cloudflare Access 邮箱验证码登录' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'ITEINav 统一身份密码登录' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '退出登录' })).toBeNull();
     expect(screen.queryByRole('button', { name: /附件空间/ })).toBeNull();
 
@@ -153,6 +155,37 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
     const pwdAlert = await screen.findByRole('alert');
     expect(pwdAlert.textContent).toBe('错误：请输入登录密码');
     expect(calledUrls.some((u) => u.includes('/auth/login'))).toBe(false);
+  });
+
+  it('公开选择页和指定密码入口均不预读管理数据', async () => {
+    const api = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected API call'));
+    const previous = window.location.href;
+    try {
+      window.history.replaceState(null, '', '/login');
+      renderAntd(<App />);
+      expect(screen.getByRole('link', { name: /Cloudflare Access/ }).getAttribute('href')).toBe('/admin');
+      const passwordPath = screen.getByRole('link', { name: /ITEINav/ }).getAttribute('href');
+      expect(passwordPath).toBe('/admin/login');
+      cleanup();
+      window.history.replaceState(null, '', passwordPath);
+      renderAntd(<App />);
+      expect(await screen.findByLabelText('管理员邮箱')).toBeTruthy();
+      expect(api).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, '', previous);
+    }
+  });
+
+  it('退出请求失败时保留重试入口，不显示已退出状态', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      String(input).endsWith('/logout')
+        ? Response.json({}, { status: 503 })
+        : Response.json({ error: '无权限' }, { status: 403 }),
+    );
+    renderAntd(<AdminPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '切换账号重新登录' }));
+    expect(await screen.findByText(/未能确认退出/)).toBeTruthy();
+    expect(screen.queryByLabelText('登录密码')).toBeNull();
   });
 
   it('2. 支持登录失败错误提示、登录成功加载后台、顶栏显示邮箱与退出登录返回登录卡片', async () => {

@@ -15,6 +15,7 @@ import {
 } from '../../shared/template';
 import { AppShell } from '../components/AppShell';
 import { AnswerDrawer } from './AnswerDrawer';
+import { ACCESS_LABEL, PASSWORD_LABEL } from './LoginOptions';
 import { PublishModal } from './PublishModal';
 import {
   exportAttachmentsZipVolumes,
@@ -155,8 +156,9 @@ function ensureErrorPrefix(message: string | undefined, fallback: string): strin
   return trimmed.startsWith('错误：') ? trimmed : `错误：${trimmed}`;
 }
 
-export function AdminPage(): React.ReactElement {
+export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean } = {}): React.ReactElement {
   const template = FORM_TEMPLATE;
+  const waitForPassword = useRef(passwordLogin);
 
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [viewStatus, setViewStatus] = useState<SubmissionStatus>('active');
@@ -170,7 +172,7 @@ export function AdminPage(): React.ReactElement {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
-  const [authState, setAuthState] = useState<AdminAuthState>('checking');
+  const [authState, setAuthState] = useState<AdminAuthState>(passwordLogin ? 'unauthenticated' : 'checking');
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -343,8 +345,18 @@ export function AdminPage(): React.ReactElement {
   );
 
   useEffect(() => {
+    if (waitForPassword.current) return;
     void loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType);
   }, [appliedQuery, enterpriseType, loadOverviewAndFirstPage, viewStatus]);
+
+  useEffect(() => {
+    // A restored page must re-check both sessions before showing cached records.
+    const onRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', onRestore);
+    return () => window.removeEventListener('pageshow', onRestore);
+  }, []);
 
   const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -375,6 +387,10 @@ export function AdminPage(): React.ReactElement {
         error?: string;
       };
 
+      if (res.ok && body.authenticated !== true) {
+        setLoginError('错误：登录状态已失效，请先使用 Cloudflare Access 验证邮箱');
+        return;
+      }
       if (!res.ok) {
         const fallback =
           res.status === 429
@@ -386,6 +402,10 @@ export function AdminPage(): React.ReactElement {
         return;
       }
 
+      if (waitForPassword.current) {
+        waitForPassword.current = false;
+        window.history.replaceState(null, '', '/admin');
+      }
       setLoginPassword('');
       setShowPassword(false);
       setLoginError(null);
@@ -404,19 +424,42 @@ export function AdminPage(): React.ReactElement {
     }
   };
 
-  const handleLogout = async () => {
-    if (loggingOut) return;
+  const handleLogout = async (continueWithAccess = false) => {
+    if (loggingOut || loginSubmitting) return;
+    if (!continueWithAccess && window.location.hostname === 'form.sensor-cloud.org' &&
+        !window.confirm('退出后，本浏览器也将退出同一团队的其他 Cloudflare Access 应用。确认退出？')) return;
     setLoggingOut(true);
     try {
-      await fetch('/admin/api/v1/auth/logout', {
+      const res = await fetch('/admin/api/v1/auth/logout', {
         method: 'POST',
         credentials: 'same-origin',
-      }).catch(() => undefined);
-    } finally {
-      setLoggingOut(false);
+        redirect: 'manual',
+      });
+      if (res.type === 'opaqueredirect') {
+        window.location.replace(continueWithAccess ? '/admin' : '/login');
+        return;
+      }
+      if (!res.ok) throw new Error('Logout failed');
+      const result = await res.json() as { ok?: boolean; logoutAccess?: boolean };
+      if (result.ok !== true) throw new Error('Logout failed');
       setLoginPassword('');
       setShowPassword(false);
       resetToLogin(null);
+      if (continueWithAccess) {
+        // Clear any expired ITEINav cookie before retrying with the Access assertion.
+        window.location.replace('/admin');
+      } else if (result.logoutAccess) {
+        const logout = new URL('/cdn-cgi/access/logout', window.location.origin);
+        logout.searchParams.set('returnTo', new URL('/login', window.location.origin).href);
+        window.location.replace(logout.href);
+      }
+    } catch {
+      const message = '错误：未能确认退出，请检查网络后重试';
+      if (authState === 'unauthenticated') setLoginError(message);
+      else if (authState === 'forbidden') setAuthError(message);
+      else setStatusNotice(message);
+    } finally {
+      setLoggingOut(false);
     }
   };
 
@@ -998,9 +1041,15 @@ export function AdminPage(): React.ReactElement {
               <h2 id="admin-login-title" className="itei-admin-login__title">
                 管理后台登录
               </h2>
-              <p className="itei-admin-login__subtitle">
-                请使用统一身份账号登录（仅限授权管理员）
-              </p>
+            </div>
+
+            <button type="button" className="itei-admin-login__link itei-admin-login__secondary"
+              disabled={loggingOut || loginSubmitting} onClick={() => void handleLogout(true)}>
+              {ACCESS_LABEL}
+            </button>
+            <div className="itei-admin-login__alternative">
+              <h3 className="itei-admin-login__label" style={{ margin: 0 }}>{PASSWORD_LABEL}</h3>
+              <p className="itei-admin-login__subtitle">请输入完整的管理员邮箱和登录密码。</p>
             </div>
 
             {loginError ? (
@@ -1064,7 +1113,7 @@ export function AdminPage(): React.ReactElement {
               <button
                 type="submit"
                 className="itei-admin-login__submit"
-                disabled={loginSubmitting}
+                disabled={loginSubmitting || loggingOut}
               >
                 {loginSubmitting ? '正在登录…' : '登录管理后台'}
               </button>

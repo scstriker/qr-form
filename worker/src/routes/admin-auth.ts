@@ -243,6 +243,9 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
     }
 
     c.header('Set-Cookie', buildClearSessionCookieHeader(c.req.url));
+    if (isAccessJwtConfigured(c.env) && c.req.header('cf-access-jwt-assertion')?.trim()) {
+      return c.json({ ok: true, logoutAccess: true }, 200);
+    }
     return c.json({ ok: true }, 200);
   });
 

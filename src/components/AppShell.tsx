@@ -12,6 +12,8 @@ export interface AppShellProps {
   /** Page title; defaults to "高端医疗装备征集与需求调研" in form mode and honors explicit channel titles */
   title?: string;
   variant?: 'form' | 'admin';
+  /** Enables 1240px two-column workbench width on desktop Step 2 form filling */
+  wide?: boolean;
   /** Deprecated decorative banner toggle; always suppressed in 'form' mode */
   showBanner?: boolean;
   navItems?: AppShellNavItem[];
@@ -34,6 +36,7 @@ const DEFAULT_ADMIN_TITLE = '高端医疗装备征集与需求调研 · 管理�
 export const AppShell: React.FC<AppShellProps> = ({
   title,
   variant = 'form',
+  wide = false,
   navItems,
   activeNavKey,
   onNavChange,
@@ -68,6 +71,20 @@ export const AppShell: React.FC<AppShellProps> = ({
     return activeNavKey !== undefined && item.key === activeNavKey;
   };
 
+  const subheaderInnerClass =
+    variant === 'admin'
+      ? 'itei-subheader__inner itei-subheader__inner--admin'
+      : wide
+        ? 'itei-subheader__inner itei-subheader__inner--form itei-subheader__inner--form-wide'
+        : 'itei-subheader__inner itei-subheader__inner--form';
+
+  const containerClass =
+    variant === 'admin'
+      ? 'itei-container itei-container--admin'
+      : wide
+        ? 'itei-container itei-container--form itei-container--form-wide'
+        : 'itei-container itei-container--form';
+
   return (
     <div className={`itei-shell itei-shell--${variant}`}>
       <div className="itei-header-wrap">
@@ -86,7 +103,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               {resolvedTitle}
             </h1>
             {hasNav || resolvedActions ? (
-              <div className="itei-header__right">
+              <div className="itei-header__right itei-no-print">
                 {hasNav && (
                   <nav className="itei-header__nav" aria-label="视图切换">
                     {navItems.map((item) => {
@@ -115,7 +132,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
         <div className="itei-header-rule" aria-hidden="true" />
         {hasNav && (
-          <nav className="itei-mobile-nav" aria-label="移动端视图切换">
+          <nav className="itei-mobile-nav itei-no-print" aria-label="移动端视图切换">
             <div className="itei-mobile-nav__inner">
               {navItems.map((item) => {
                 const active = isNavItemActive(item);
@@ -136,35 +153,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           </nav>
         )}
         {subHeader ? (
-          <div className="itei-subheader">
-            <div
-              className={`itei-subheader__inner ${
-                variant === 'admin'
-                  ? 'itei-subheader__inner--admin'
-                  : 'itei-subheader__inner--form'
-              }`}
-            >
-              {subHeader}
-            </div>
+          <div className="itei-subheader itei-no-print">
+            <div className={subheaderInnerClass}>{subHeader}</div>
           </div>
         ) : null}
       </div>
 
       <main className="itei-main">
-        <div
-          className={`itei-container ${
-            variant === 'admin'
-              ? 'itei-container--admin'
-              : 'itei-container--form'
-          }`}
-        >
+        <div className={containerClass}>
           {notice}
           {children}
         </div>
       </main>
 
       {footer ? (
-        <footer className="itei-footer" role="contentinfo">
+        <footer className="itei-footer itei-no-print" role="contentinfo">
           <div className="itei-footer__inner">{footer}</div>
         </footer>
       ) : null}

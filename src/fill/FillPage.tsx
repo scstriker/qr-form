@@ -2494,6 +2494,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     <AppShell
       title={headerTitle}
       variant="form"
+      headerActions={<a className="itei-header-btn" href="/login" target="_blank" rel="noopener noreferrer">管理后台</a>}
       wide={receiptMeta === null && step === 2}
       subHeader={stepBarNode}
       notice={noticeStackNode}

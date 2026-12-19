@@ -1,3 +1,4 @@
+import { adminApiBase, ACCESS_API, SESSION_API } from './api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Popconfirm, Popover, Radio, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -245,8 +246,8 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
         }
 
         const [ovRes, listRes] = await Promise.all([
-          fetch('/admin/api/v1/overview', { credentials: 'same-origin' }),
-          fetch(`/admin/api/v1/submissions?${params.toString()}`, {
+          fetch(`${adminApiBase()}/overview`, { credentials: 'same-origin' }),
+          fetch(`${adminApiBase()}/submissions?${params.toString()}`, {
             credentials: 'same-origin',
           }),
         ]);
@@ -375,7 +376,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
     setLoginSubmitting(true);
     setLoginError(null);
     try {
-      const res = await fetch('/admin/api/v1/auth/login', {
+      const res = await fetch(`${SESSION_API}/auth/login`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -388,7 +389,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
       };
 
       if (res.ok && body.authenticated !== true) {
-        setLoginError('错误：登录状态已失效，请先使用 Cloudflare Access 验证邮箱');
+        setLoginError('错误：未能建立统一身份会话，请重新登录');
         return;
       }
       if (!res.ok) {
@@ -402,10 +403,8 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
         return;
       }
 
-      if (waitForPassword.current) {
-        waitForPassword.current = false;
-        window.history.replaceState(null, '', '/admin');
-      }
+      waitForPassword.current = false;
+      window.history.replaceState(null, '', '/manage');
       setLoginPassword('');
       setShowPassword(false);
       setLoginError(null);
@@ -424,19 +423,20 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
     }
   };
 
-  const handleLogout = async (continueWithAccess = false) => {
+  const handleLogout = async () => {
     if (loggingOut || loginSubmitting) return;
-    if (!continueWithAccess && window.location.hostname === 'form.sensor-cloud.org' &&
+    const viaAccess = adminApiBase() === ACCESS_API;
+    if (viaAccess && window.location.hostname === 'form.sensor-cloud.org' &&
         !window.confirm('退出后，本浏览器也将退出同一团队的其他 Cloudflare Access 应用。确认退出？')) return;
     setLoggingOut(true);
     try {
-      const res = await fetch('/admin/api/v1/auth/logout', {
+      const res = await fetch(`${adminApiBase()}/auth/logout`, {
         method: 'POST',
         credentials: 'same-origin',
         redirect: 'manual',
       });
       if (res.type === 'opaqueredirect') {
-        window.location.replace(continueWithAccess ? '/admin' : '/login');
+        window.location.replace('/login');
         return;
       }
       if (!res.ok) throw new Error('Logout failed');
@@ -445,13 +445,12 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
       setLoginPassword('');
       setShowPassword(false);
       resetToLogin(null);
-      if (continueWithAccess) {
-        // Clear any expired ITEINav cookie before retrying with the Access assertion.
-        window.location.replace('/admin');
-      } else if (result.logoutAccess) {
+      if (viaAccess && result.logoutAccess) {
         const logout = new URL('/cdn-cgi/access/logout', window.location.origin);
         logout.searchParams.set('returnTo', new URL('/login', window.location.origin).href);
         window.location.replace(logout.href);
+      } else if (!viaAccess) {
+        window.history.replaceState(null, '', '/login/password');
       }
     } catch {
       const message = '错误：未能确认退出，请检查网络后重试';
@@ -485,7 +484,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
         params.set('enterpriseType', enterpriseType);
       }
 
-      const res = await fetch(`/admin/api/v1/submissions?${params.toString()}`, {
+      const res = await fetch(`${adminApiBase()}/submissions?${params.toString()}`, {
         credentials: 'same-origin',
       });
       if (res.status === 401) {
@@ -520,7 +519,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
     async (seqs: number[], nextStatus: SubmissionStatus) => {
       if (seqs.length === 0) return;
       try {
-        const res = await fetch('/admin/api/v1/submissions/status', {
+        const res = await fetch(`${adminApiBase()}/submissions/status`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -565,7 +564,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
     if (cleaningOrphans) return;
     setCleaningOrphans(true);
     try {
-      const res = await fetch('/admin/api/v1/files/cleanup-orphans', {
+      const res = await fetch(`${adminApiBase()}/files/cleanup-orphans`, {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -820,7 +819,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
               {primaryFile ? (
                 <div className="itei-table-cell-sub">
                   <a
-                    href={`/admin/api/v1/files/${encodeURIComponent(primaryFile.fileId)}?download=1`}
+                    href={`${adminApiBase()}/files/${encodeURIComponent(primaryFile.fileId)}?download=1`}
                     onClick={(e) => e.stopPropagation()}
                     title={
                       primaryFile.originalName?.trim()
@@ -1043,10 +1042,9 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
               </h2>
             </div>
 
-            <button type="button" className="itei-admin-login__link itei-admin-login__secondary"
-              disabled={loggingOut || loginSubmitting} onClick={() => void handleLogout(true)}>
+            <a className="itei-admin-login__link itei-admin-login__secondary" href="/admin">
               {ACCESS_LABEL}
-            </button>
+            </a>
             <div className="itei-admin-login__alternative">
               <h3 className="itei-admin-login__label" style={{ margin: 0 }}>{PASSWORD_LABEL}</h3>
               <p className="itei-admin-login__subtitle">请输入完整的管理员邮箱和登录密码。</p>

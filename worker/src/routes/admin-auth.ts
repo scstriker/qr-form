@@ -34,7 +34,7 @@ async function revokeUpstreamSession(env: Env, origin: string, token: string): P
   }
 }
 
-export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
+export function createAdminAuthRoutes(mode: 'session' | 'access'): Hono<{ Bindings: Env }> {
   const auth = new Hono<{ Bindings: Env }>();
 
   auth.use('*', async (c, next) => {
@@ -47,7 +47,7 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
     const cookieHeader = c.req.header('cookie');
     const sessionToken = extractSessionToken(cookieHeader);
 
-    if (sessionToken && c.env.IDENTITY) {
+    if (mode === 'session' && sessionToken && c.env.IDENTITY) {
       const result = await verifySessionAccount(cookieHeader, c.env);
       if (result.ok) {
         return c.json(
@@ -71,7 +71,7 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
     }
 
     const assertion = c.req.header('cf-access-jwt-assertion')?.trim() ?? '';
-    if (assertion && isAccessJwtConfigured(c.env)) {
+    if (mode === 'access' && assertion && isAccessJwtConfigured(c.env)) {
       const jwtResult = await verifyAccessJwt(assertion, c.env);
       if (jwtResult.ok) {
         const account = c.env.IDENTITY
@@ -100,6 +100,7 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
   });
 
   auth.post('/login', createRateLimitMiddleware('LOGIN_LIMIT'), async (c) => {
+    if (mode !== 'session') return c.json({ code: 'API_NOT_FOUND' }, 404);
     const originHeader = c.req.header('origin');
     if (!isSameOriginRequest(originHeader, c.req.url)) {
       return c.json(
@@ -236,6 +237,9 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
       );
     }
 
+    if (mode === 'access') {
+      return c.json({ ok: true, logoutAccess: true }, 200);
+    }
     const token = extractSessionToken(c.req.header('cookie'));
     if (token && c.env.AUTH_SERVICE) {
       const origin = normalizeAuthOrigin(c.env.ITEINAV_AUTH_ORIGIN);
@@ -243,9 +247,8 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
     }
 
     c.header('Set-Cookie', buildClearSessionCookieHeader(c.req.url));
-    if (isAccessJwtConfigured(c.env) && c.req.header('cf-access-jwt-assertion')?.trim()) {
-      return c.json({ ok: true, logoutAccess: true }, 200);
-    }
+    // Expire the root-scoped cookie issued before the two login routes were separated.
+    c.header('Set-Cookie', buildClearSessionCookieHeader(c.req.url, '/'), { append: true });
     return c.json({ ok: true }, 200);
   });
 

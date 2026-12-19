@@ -1,3 +1,4 @@
+import { adminApiBase } from '../api';
 import type {
   AdminSubmissionRow,
   SubmissionAttachmentItem,
@@ -823,7 +824,7 @@ export function buildMedicalWorkbookModel(
       const mimeType = sanitizeExcelText(file.mimeType || 'application/zip');
       const sizeKB = formatSizeKB(file.sizeBytes);
       const cleanFileId = (file.fileId ?? '').replace(OOXML_ILLEGAL_CTRL_RE, '').trim();
-      const downloadUrl = `${normalizedOrigin}/admin/api/v1/files/${encodeURIComponent(cleanFileId)}?download=1`;
+      const downloadUrl = `${normalizedOrigin}${adminApiBase()}/files/${encodeURIComponent(cleanFileId)}?download=1`;
 
       attachmentRows.push({
         seq,
@@ -1378,7 +1379,7 @@ export function buildDualSheetModel(
         const mimeType = sanitizeExcelText(file.mimeType || 'application/octet-stream');
         const sizeKB = formatSizeKB(file.sizeBytes);
         const cleanFileId = (file.fileId ?? '').replace(OOXML_ILLEGAL_CTRL_RE, '').trim();
-        const downloadUrl = `${normalizedOrigin}/admin/api/v1/files/${encodeURIComponent(cleanFileId)}?download=1`;
+        const downloadUrl = `${normalizedOrigin}${adminApiBase()}/files/${encodeURIComponent(cleanFileId)}?download=1`;
 
         attachmentRows.push({
           seq,

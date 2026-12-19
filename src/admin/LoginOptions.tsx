@@ -10,18 +10,12 @@ export function LoginOptions() {
       <div className="itei-admin-login-wrap">
         <section className="itei-admin-login" aria-labelledby="admin-login-title">
           <h2 id="admin-login-title" className="itei-admin-login__title">管理后台登录</h2>
-          <div className="itei-admin-login__field">
-            <a className="itei-admin-login__submit itei-admin-login__link" href="/admin">
-              {ACCESS_LABEL}
-            </a>
-            <p className="itei-admin-login__subtitle">使用授权邮箱接收验证码。已通过验证可直接进入后台。</p>
-          </div>
-          <div className="itei-admin-login__field itei-admin-login__alternative">
-            <a className="itei-admin-login__link itei-admin-login__secondary" href="/admin/login">
-              {PASSWORD_LABEL}
-            </a>
-            <p className="itei-admin-login__subtitle">先通过 Cloudflare Access 验证，再输入 ITEINav 邮箱和密码。</p>
-          </div>
+          <a className="itei-admin-login__submit itei-admin-login__link" href="/admin">
+            {ACCESS_LABEL}
+          </a>
+          <a className="itei-admin-login__link itei-admin-login__secondary" href="/login/password">
+            {PASSWORD_LABEL}
+          </a>
         </section>
       </div>
     </AppShell>

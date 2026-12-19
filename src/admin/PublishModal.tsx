@@ -1,3 +1,4 @@
+import { adminApiBase } from './api';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Space, Switch } from 'antd';
 import type { AdminCollectionConfig } from '../../shared/schema-types';
@@ -277,7 +278,7 @@ export function PublishModal({
 
     setSaving(true);
     try {
-      const response = await fetch('/admin/api/v1/config', {
+      const response = await fetch(`${adminApiBase()}/config`, {
         method: 'PATCH',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },

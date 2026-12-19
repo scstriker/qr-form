@@ -1,3 +1,4 @@
+import { adminApiBase } from './api';
 import React, { useState } from 'react';
 import { Button, Drawer, Popconfirm } from 'antd';
 import type {
@@ -80,7 +81,7 @@ function renderHospitalDemandRows(item: HospitalDemandItem): React.ReactNode {
 }
 
 function renderAttachmentRow(att: SubmissionAttachmentItem): React.ReactElement {
-  const downloadUrl = `/admin/api/v1/files/${encodeURIComponent(att.fileId)}?download=1`;
+  const downloadUrl = `${adminApiBase()}/files/${encodeURIComponent(att.fileId)}?download=1`;
   const sizeLabel = formatAttachmentBytes(att.sizeBytes);
   const displayName = att.originalName?.trim() || `${att.fileId}.zip`;
 

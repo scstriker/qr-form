@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { FormTemplate } from '../../shared/schema-types';
 import { FORM_TEMPLATE } from '../../shared/template';
-import { requireAdminAccess } from './middleware/access';
+import { requireAdminAccess, requireAdminSession } from './middleware/access';
 import { cleanupOrphanFiles, createAdminRoutes } from './routes/admin';
 import { createAdminAuthRoutes } from './routes/admin-auth';
 import { createPublicRoutes } from './routes/public';
@@ -25,9 +25,13 @@ export function createApp(template: FormTemplate = FORM_TEMPLATE): Hono<{ Bindin
 
   app.route('/api/v1', createPublicRoutes(template));
 
-  app.route('/admin/api/v1/auth', createAdminAuthRoutes());
+  app.route('/admin/api/v1/auth', createAdminAuthRoutes('access'));
   app.use('/admin/api/*', requireAdminAccess);
   app.route('/admin/api/v1', createAdminRoutes());
+
+  app.route('/api/manage/v1/auth', createAdminAuthRoutes('session'));
+  app.use('/api/manage/*', requireAdminSession);
+  app.route('/api/manage/v1', createAdminRoutes());
 
   // Never allow unmatched API routes to fall through to SPA index.html
   app.all('/api/*', (c) =>

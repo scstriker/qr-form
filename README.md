@@ -24,9 +24,9 @@
      - **`导出医院侧`**：生成 `高端医疗装备需求调研表.xlsx`（仅含医疗机构临床需求调研记录，前 13 列 `A1:M1` 与《高端医疗装备需求调研表.xlsx》原表逐字逐列一致，按“一个装备一行”自动展开并连续编号 `1..N`，第 `14~16` 列附提交编号、回执号与提交时间供审计溯源）。
    - **`打包下载附件`**：使用 `fflate` `ZipPassThrough`（零重压缩）保留企业原始 `.zip` 包本身，按 `{补零提交编号}_{单位名称}_{原文件名}` 规范命名并以 `<= 250 MB` 自动分卷下载。
 5. **管理员邮箱白名单**
-   - [登录方式选择页](https://form.sensor-cloud.org/login) 只提供入口，不请求管理数据。`/admin` 使用 Cloudflare Access 邮箱验证码，已有有效凭证时直接进入后台。`/admin/login` 在通过 Access 后显示 ITEINav 密码表单。
-   - “退出登录”和“切换账号”会清除表单会话，再前往 Cloudflare Access 退出并返回 `/login`。这会同时退出该团队其他 Access 应用。选择密码页的 Access 登录按钮只清除表单会话，保留当前 Access 身份。
-   - 生产环境由 Cloudflare Access 保护 `/admin*`。Worker 验证 Access 签名或 ITEINav 会话，按完整邮箱匹配 `ADMIN_EMAIL`，写操作校验同源 `Origin`。通过 Access 的管理员可直接进入后台。ITEINav 密码登录另需激活账号。
+   - 在填报页点击“管理后台”打开[登录方式选择页](https://form.sensor-cloud.org/login)。两种登录方式共用管理员邮箱白名单，各自验证身份、独立退出。
+   - Cloudflare Access 入口为 `/admin`，接口 `/admin/api/v1/*` 只接受 Access 身份。退出时会同时退出该团队的其他 Access 应用。
+   - ITEINav 入口为 `/login/password`，使用已激活的邮箱和密码登录，成功后进入 `/manage`。接口 `/api/manage/v1/*` 只接受 ITEINav 会话。每次请求核对账号状态及白名单，写操作检查同源 Origin。退出时仅撤销本次表单会话。
 
 ## 本地开发与验证命令
 
@@ -85,7 +85,7 @@ npm run build
    - 生产环境的 `/admin`、`/admin/api/v1/overview` 和 `/admin/api/v1/auth/session` 应返回 302 并跳转到本团队的 Cloudflare Access 登录页。任一匿名后台 API 返回 200，立即执行 `npx wrangler rollback`。在本地直接请求 Worker 时，两个匿名 API 应返回 401 和 JSON。
 
 5. **验证 Access 和 ITEINav。** 生产环境使用白名单邮箱通过 Access 后，核对后台能显示收集设置、概览返回 200、`adminEmail` 匹配登录邮箱且 `authMode` 为 `access`。仅验证匿名跳转无法发现两层白名单不一致。
-   在独立测试环境验证以下 ITEINav 流程。两次 POST 均携带本站 `Origin`。不要记录密码或 Cookie，不提交表单或上传附件。
-   - 向 `/admin/api/v1/auth/login` 提交管理员邮箱和密码，确认返回 200 并设置带 `HttpOnly` 的 `__Secure-iteiform_session` Cookie。
-   - 携带该 Cookie 请求 `GET /admin/api/v1/overview`，确认返回 200、`adminEmail` 与登录邮箱一致、`authMode` 为 `session`。
-   - 只要登录建立了会话，即使中途核验失败，也要携带该 Cookie 请求 `POST /admin/api/v1/auth/logout`。确认退出成功，使用旧 Cookie 再次请求会话接口应返回 401。
+   不带 Access 凭证验证 ITEINav 流程。匿名请求 `/api/manage/v1/overview` 和 `/api/manage/v1/auth/session` 均须返回 401 JSON。两次 POST 均携带本站 `Origin`。不要记录密码或 Cookie，不提交表单或上传附件。
+   - 向 `/api/manage/v1/auth/login` 提交管理员邮箱和密码，确认返回 200 并设置带 `HttpOnly` 的 `__Secure-iteiform_session` Cookie。
+   - 携带该 Cookie 请求 `GET /api/manage/v1/overview`，确认返回 200、`adminEmail` 与登录邮箱一致、`authMode` 为 `session`。
+   - 只要登录建立了会话，即使中途核验失败，也要携带该 Cookie 请求 `POST /api/manage/v1/auth/logout`。确认退出成功，使用旧 Cookie 再次请求会话接口应返回 401。

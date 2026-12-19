@@ -100,6 +100,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
 
   afterEach(() => {
     cleanup();
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
   });
 
@@ -123,7 +124,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
 
     const heading = await screen.findByRole('heading', { name: '管理后台登录' });
     expect(heading).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Cloudflare Access 邮箱验证码登录' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Cloudflare Access 邮箱验证码登录' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'ITEINav 统一身份密码登录' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '退出登录' })).toBeNull();
     expect(screen.queryByRole('button', { name: /附件空间/ })).toBeNull();
@@ -165,7 +166,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
       renderAntd(<App />);
       expect(screen.getByRole('link', { name: /Cloudflare Access/ }).getAttribute('href')).toBe('/admin');
       const passwordPath = screen.getByRole('link', { name: /ITEINav/ }).getAttribute('href');
-      expect(passwordPath).toBe('/admin/login');
+      expect(passwordPath).toBe('/login/password');
       cleanup();
       window.history.replaceState(null, '', passwordPath);
       renderAntd(<App />);
@@ -189,6 +190,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
   });
 
   it('2. 支持登录失败错误提示、登录成功加载后台、顶栏显示邮箱与退出登录返回登录卡片', async () => {
+    window.history.replaceState(null, '', '/login/password');
     let authed = false;
     let loginAttempts = 0;
     const requestLog: { url: string; method: string; credentials?: RequestCredentials }[] = [];
@@ -201,7 +203,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
         credentials: init?.credentials,
       });
 
-      if (url === '/admin/api/v1/auth/login' && init?.method === 'POST') {
+      if (url === '/api/manage/v1/auth/login' && init?.method === 'POST') {
         loginAttempts += 1;
         if (loginAttempts === 1) {
           return new Response(
@@ -220,7 +222,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
         );
       }
 
-      if (url === '/admin/api/v1/auth/logout' && init?.method === 'POST') {
+      if (url === '/api/manage/v1/auth/logout' && init?.method === 'POST') {
         authed = false;
         return new Response(JSON.stringify({ ok: true }), {
           status: 200,
@@ -235,14 +237,14 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
         });
       }
 
-      if (url.startsWith('/admin/api/v1/overview')) {
+      if (url.startsWith('/api/manage/v1/overview')) {
         return new Response(JSON.stringify(SAMPLE_OVERVIEW), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
       }
 
-      if (url.startsWith('/admin/api/v1/submissions')) {
+      if (url.startsWith('/api/manage/v1/submissions')) {
         const resp: AdminSubmissionsListResponse = {
           items: [SAMPLE_ROW],
           nextCursor: null,
@@ -258,7 +260,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
     });
 
     await act(async () => {
-      renderAntd(<AdminPage />);
+      renderAntd(<AdminPage passwordLogin />);
     });
 
     await screen.findByRole('heading', { name: '管理后台登录' });
@@ -289,7 +291,8 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
     });
 
     // 验证 credentials: 'same-origin'
-    const loginCall = requestLog.find((r) => r.url === '/admin/api/v1/auth/login');
+    const loginCall = requestLog.find((r) => r.url === '/api/manage/v1/auth/login');
+    expect(window.location.pathname).toBe('/manage');
     expect(loginCall?.credentials).toBe('same-origin');
 
     // 退出登录 -> 调用 /auth/logout 并回到登录卡片
@@ -297,7 +300,7 @@ describe('Batch 5 Frontend — /admin Senior-Accessible Login, Header Account & 
       fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
     });
     await screen.findByRole('heading', { name: '管理后台登录' });
-    const logoutCall = requestLog.find((r) => r.url === '/admin/api/v1/auth/logout');
+    const logoutCall = requestLog.find((r) => r.url === '/api/manage/v1/auth/logout');
     expect(logoutCall?.credentials).toBe('same-origin');
     expect(screen.queryByText('测试医疗机构A')).toBeNull();
   });

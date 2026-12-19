@@ -23,7 +23,7 @@ function resolveRoute(rawPathname: string): AppRoute {
 
   if (pathname === '/login' || pathname === '/login/') return { kind: 'login' };
 
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+  if (/^\/(manage|login\/password)\/?$/.test(pathname) || pathname === '/admin' || pathname.startsWith('/admin/')) {
     return { kind: 'admin' };
   }
 
@@ -83,7 +83,7 @@ export const App: React.FC = () => {
             </AppShell>
           }
         >
-          <LazyAdminPage passwordLogin={/^\/admin\/login\/?$/.test(pathname)} />
+          <LazyAdminPage passwordLogin={/^\/login\/password\/?$/.test(pathname)} />
         </Suspense>
       ) : route.kind === 'fill' ? (
         <FillPage slug={route.slug} />

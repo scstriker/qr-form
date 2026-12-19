@@ -122,7 +122,7 @@ export function buildSessionCookieHeader(requestUrl: string, token: string): str
     `${name}=${token}`,
     'HttpOnly',
     'SameSite=Lax',
-    'Path=/',
+    'Path=/api/manage',
     `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
   ];
   if (isHttps) {
@@ -131,7 +131,7 @@ export function buildSessionCookieHeader(requestUrl: string, token: string): str
   return parts.join('; ');
 }
 
-export function buildClearSessionCookieHeader(requestUrl: string): string {
+export function buildClearSessionCookieHeader(requestUrl: string, path: '/api/manage' | '/' = '/api/manage'): string {
   const isHttps = (() => {
     try {
       return new URL(requestUrl).protocol === 'https:';
@@ -140,7 +140,7 @@ export function buildClearSessionCookieHeader(requestUrl: string): string {
     }
   })();
   const name = isHttps ? SESSION_COOKIE_SECURE : SESSION_COOKIE_HTTP;
-  const parts = [`${name}=`, 'HttpOnly', 'SameSite=Lax', 'Path=/', 'Max-Age=0'];
+  const parts = [`${name}=`, 'HttpOnly', 'SameSite=Lax', `Path=${path}`, 'Max-Age=0'];
   if (isHttps) {
     parts.push('Secure');
   }
@@ -285,96 +285,50 @@ export async function verifyAccessJwt(
   }
 }
 
-/**
- * Dual-mode Single-Admin Middleware:
- * Supports BOTH ITEINav shared session cookie (via IDENTITY Service Binding RPC)
- * and Cloudflare Access RS256 JWT + Same-Origin CSRF enforcement.
- * Strict fail-closed enforcement with zero environment-variable shortcuts.
- */
-export const requireAdminAccess: MiddlewareHandler<{
+type AdminGuard = MiddlewareHandler<{
   Bindings: Env;
   Variables: { adminEmail: string; adminAuthMode: 'session' | 'access' };
-}> = async (c, next) => {
-  c.header('Cache-Control', 'private, no-store');
+}>;
 
-  const admins = parseAdminEmails(c.env.ADMIN_EMAIL);
-  const accessConfigured = isAccessJwtConfigured(c.env);
-  const sessionConfigured = Boolean(c.env.IDENTITY);
-
-  if (!admins || (!accessConfigured && !sessionConfigured)) {
-    return c.json(
-      {
+// Each route accepts only its own credential, even if both are presented.
+function createAdminGuard(mode: 'access' | 'session'): AdminGuard {
+  return async (c, next) => {
+    c.header('Cache-Control', 'private, no-store');
+    const configured = mode === 'access' ? isAccessJwtConfigured(c.env) : Boolean(c.env.IDENTITY);
+    if (!configured || !parseAdminEmails(c.env.ADMIN_EMAIL)) {
+      return c.json({
         code: 'ACCESS_NOT_CONFIGURED',
         error: '错误：管理端认证未完成配置，已拒绝访问',
-      },
-      403,
-    );
-  }
-
-  const method = c.req.method.toUpperCase();
-  if (MUTATING_METHODS.has(method)) {
-    const originHeader = c.req.header('origin');
-    if (!isSameOriginRequest(originHeader, c.req.url)) {
-      return c.json(
-        {
-          code: 'CSRF_ORIGIN_MISMATCH',
-          error: '错误：同源请求来源校验未通过',
-        },
-        403,
-      );
+      }, 403);
     }
-  }
 
-  const sessionToken = extractSessionToken(c.req.header('cookie'));
-  if (sessionToken && c.env.IDENTITY) {
-    const result = await verifySessionAccount(c.req.header('cookie'), c.env);
-    if (!result.ok) {
-      return c.json({ code: result.code, error: result.error }, result.status);
+    if (MUTATING_METHODS.has(c.req.method.toUpperCase()) &&
+        !isSameOriginRequest(c.req.header('origin'), c.req.url)) {
+      return c.json({ code: 'CSRF_ORIGIN_MISMATCH', error: '错误：同源请求来源校验未通过' }, 403);
     }
-    c.set('adminEmail', result.account.email.trim().toLowerCase());
-    c.set('adminAuthMode', 'session');
-    await next();
-    c.res.headers.set('Cache-Control', 'private, no-store');
-    return;
-  }
 
-  const assertion = c.req.header('cf-access-jwt-assertion')?.trim() ?? '';
-  if (!assertion) {
-    if (accessConfigured) {
-      return c.json(
-        {
+    if (mode === 'session') {
+      const result = await verifySessionAccount(c.req.header('cookie'), c.env);
+      if (!result.ok) return c.json({ code: result.code, error: result.error }, result.status);
+      c.set('adminEmail', result.account.email.trim().toLowerCase());
+    } else {
+      const assertion = c.req.header('cf-access-jwt-assertion')?.trim();
+      if (!assertion) {
+        return c.json({
           code: 'MISSING_ACCESS_TOKEN',
           error: '错误：未检测到管理员认证凭证，请通过 Cloudflare Access 登录',
-        },
-        401,
-      );
+        }, 401);
+      }
+      const result = await verifyAccessJwt(assertion, c.env);
+      if (!result.ok) return c.json({ code: result.code, error: result.error }, result.status);
+      c.set('adminEmail', result.email);
     }
-    return c.json(
-      {
-        code: 'UNAUTHENTICATED',
-        error: '错误：请先登录管理后台',
-      },
-      401,
-    );
-  }
 
-  if (!accessConfigured) {
-    return c.json(
-      {
-        code: 'ACCESS_NOT_CONFIGURED',
-        error: '错误：管理端认证未完成配置，已拒绝访问',
-      },
-      403,
-    );
-  }
+    c.set('adminAuthMode', mode);
+    await next();
+    c.res.headers.set('Cache-Control', 'private, no-store');
+  };
+}
 
-  const jwtResult = await verifyAccessJwt(assertion, c.env);
-  if (!jwtResult.ok) {
-    return c.json({ code: jwtResult.code, error: jwtResult.error }, jwtResult.status);
-  }
-
-  c.set('adminEmail', jwtResult.email);
-  c.set('adminAuthMode', 'access');
-  await next();
-  c.res.headers.set('Cache-Control', 'private, no-store');
-};
+export const requireAdminAccess = createAdminGuard('access');
+export const requireAdminSession = createAdminGuard('session');

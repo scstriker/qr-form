@@ -1,3 +1,4 @@
+import { adminApiBase } from './api';
 import type {
   AdminSubmissionRow,
   AdminSubmissionsListResponse,
@@ -188,7 +189,7 @@ export async function fetchAllMatchingSubmissions(
       ? { credentials: 'same-origin', signal: options.signal }
       : { credentials: 'same-origin' };
 
-    const res = await fetcher(`/admin/api/v1/submissions?${params.toString()}`, reqInit);
+    const res = await fetcher(`${adminApiBase()}/submissions?${params.toString()}`, reqInit);
     if (!res.ok) {
       throw new Error(`错误：拉取导出数据失败（HTTP ${res.status}）`);
     }
@@ -568,7 +569,7 @@ export async function exportAttachmentsZipVolumes(
           : { credentials: 'same-origin' };
 
         const res = await fetcher(
-          `/admin/api/v1/files/${encodeURIComponent(entry.fileId)}?download=1`,
+          `${adminApiBase()}/files/${encodeURIComponent(entry.fileId)}?download=1`,
           reqInit,
         );
         if (!res.ok) {
@@ -823,7 +824,7 @@ export async function exportAttachmentsZip(params: ExportAttachmentsZipParams): 
           `第 ${vol.volumeIndex}/${vol.totalVolumes} 卷：下载附件 ${currentIdx + 1}/${vol.entries.length}`,
         );
         const res = await fetcher(
-          `/admin/api/v1/files/${encodeURIComponent(entry.fileId)}?download=1`,
+          `${adminApiBase()}/files/${encodeURIComponent(entry.fileId)}?download=1`,
           { credentials: 'same-origin' },
         );
         if (!res.ok) {

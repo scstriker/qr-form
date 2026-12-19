@@ -212,14 +212,14 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
   it('checks membership both at password login and on every session request', async () => {
     const origin = 'https://form.sensor-cloud.org';
     env.ADMIN_EMAIL = [TEST_ADMIN_EMAIL, 'external@example.org', TEST_MEMBER_EMAIL].join(',');
-    const login = await app.fetch(new Request(origin + '/admin/api/v1/auth/login', {
+    const login = await app.fetch(new Request(origin + '/api/manage/v1/auth/login', {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: TEST_MEMBER_EMAIL, password: TEST_MEMBER_PASS }),
     }), env);
     expect(login.status).toBe(200);
     const cookie = extractSetCookiePair(login.headers.get('Set-Cookie'));
-    const get = (path: string) => app.fetch(new Request(origin + '/admin/api/v1/' + path, {
+    const get = (path: string) => app.fetch(new Request(origin + '/api/manage/v1/' + path, {
       headers: { Cookie: cookie },
     }), env);
     expect((await get('auth/session')).status).toBe(200);
@@ -231,6 +231,38 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     expect((await get('auth/session')).status).toBe(401);
   });
 
+  it('isolates the two identities on every route and signs out only the selected one', async () => {
+    const origin = 'https://form.sensor-cloud.org';
+    env.ADMIN_EMAIL = [TEST_ADMIN_EMAIL, TEST_MEMBER_EMAIL].join(',');
+    const access = '/admin/api/v1';
+    const session = '/api/manage/v1';
+    const jwt = { 'Cf-Access-Jwt-Assertion': await harness.signAdminToken({ email: TEST_ADMIN_EMAIL }) };
+    mockId.state.sessions.set('member-session', TEST_MEMBER_EMAIL);
+    const cookie = { Cookie: '__Secure-iteiform_session=member-session' };
+    const both = { ...jwt, ...cookie };
+    const get = (path: string, headers: HeadersInit) =>
+      app.fetch(new Request(origin + path, { headers }), env);
+    for (const path of ['/overview', '/auth/session', '/submissions', '/files/example']) {
+      expect((await get(session + path, {})).status).toBe(401);
+      expect((await get(session + path, jwt)).status).toBe(401);
+      expect((await get(access + path, cookie)).status).toBe(401);
+    }
+    for (const [base, email, authMode] of [
+      [access, TEST_ADMIN_EMAIL, 'access'], [session, TEST_MEMBER_EMAIL, 'session'],
+    ] as const) {
+      expect(await (await get(base + '/overview', both)).json()).toMatchObject({ adminEmail: email, authMode });
+      expect(await (await get(base + '/auth/session', both)).json()).toMatchObject({ email, authMode });
+    }
+    const logout = (base: string) => app.fetch(new Request(origin + base + '/auth/logout', {
+      method: 'POST', headers: { ...both, Origin: origin },
+    }), env);
+    expect(await (await logout(access)).json()).toEqual({ ok: true, logoutAccess: true });
+    expect((await get(session + '/overview', both)).status).toBe(200);
+    expect(await (await logout(session)).json()).toEqual({ ok: true });
+    expect((await get(session + '/overview', both)).status).toBe(401);
+    expect((await get(access + '/overview', both)).status).toBe(200);
+  });
+
   it('requests Access sign-out even when the browser also holds a local session', async () => {
     const origin = 'https://form.sensor-cloud.org';
     const assertion = await harness.signAdminToken({ email: TEST_ADMIN_EMAIL });
@@ -240,7 +272,8 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
         headers: { Origin: origin, Cookie: cookie, 'Cf-Access-Jwt-Assertion': assertion },
       }), env);
       expect(await response.json()).toEqual({ ok: true, logoutAccess: true });
-      expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(mockId.state.signOutCalls).toHaveLength(0);
     }
   });
 
@@ -290,7 +323,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
   it('logs in the allowlisted admin via ITEINav service bindings and sets host-only cookie (HTTPS vs HTTP)', async () => {
     const loginRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -319,7 +352,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     expect(setCookie).toContain('__Secure-iteiform_session=tok-1');
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('SameSite=Lax');
-    expect(setCookie).toContain('Path=/');
+    expect(setCookie).toContain('Path=/api/manage;');
     expect(setCookie).toContain('Max-Age=28800');
     expect(setCookie).toContain('Secure');
     expect(setCookie).not.toMatch(/Domain=/i);
@@ -334,7 +367,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // Local HTTP login uses non-__Secure cookie name without Secure attribute
     const httpLoginRes = await app.fetch(
-      new Request('http://localhost:8787/admin/api/v1/auth/login', {
+      new Request('http://localhost:8787/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -357,7 +390,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
   it('returns 401 INVALID_CREDENTIALS for wrong password, unknown email, inactive account, or missing username', async () => {
     // Wrong password
     const wrongPassRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -375,7 +408,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // Unknown email
     const unknownRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -398,7 +431,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
       password: TEST_ADMIN_PASS,
     });
     const noUsernameRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -413,7 +446,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     // Inactive/banned account
     mockId.state.accounts.get(TEST_ADMIN_EMAIL.toLowerCase())!.active = false;
     const inactiveRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -428,7 +461,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
   it('returns 403 FORBIDDEN_ADMIN_EMAIL and revokes upstream session for other active ITEINav member', async () => {
     const res = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -468,7 +501,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
       },
     };
     const rateRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -484,7 +517,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // Cross-origin CSRF
     const csrfRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -500,7 +533,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     // Missing AUTH_SERVICE
     const missingEnv: Env = { ...env, AUTH_SERVICE: undefined };
     const misconfigRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -517,7 +550,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
   it('supports GET /session, protected API access, real-time ban (0s), file download via cookie, and POST /logout', async () => {
     // 1. Unauthenticated GET /session -> 401
     const unauthSessionRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/session'),
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/session'),
       env,
     );
     expect(unauthSessionRes.status).toBe(401);
@@ -548,7 +581,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 3. Login and extract session cookie
     const loginRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/login', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -563,7 +596,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 4. GET /session with cookie -> 200 and verifies forwarded cookie format
     const sessionRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/session', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/session', {
         headers: { Cookie: cookiePair },
       }),
       env,
@@ -581,7 +614,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 5. Protected GET /overview with cookie -> 200
     const overviewRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/overview', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/overview', {
         headers: { Cookie: cookiePair },
       }),
       env,
@@ -591,7 +624,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 6. Protected file download via cookie -> 200 with exact bytes
     const dlRes = await app.fetch(
-      new Request(`https://form.sensor-cloud.org/admin/api/v1/files/${fileId}?download=1`, {
+      new Request(`https://form.sensor-cloud.org/api/manage/v1/files/${fileId}?download=1`, {
         headers: { Cookie: cookiePair },
       }),
       env,
@@ -601,7 +634,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 7. Mutating admin endpoint with session cookie requires same-origin Origin
     const csrfPatchRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/config', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/config', {
         method: 'PATCH',
         headers: {
           Cookie: cookiePair,
@@ -618,7 +651,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     mockId.state.accounts.get(TEST_ADMIN_EMAIL.toLowerCase())!.active = false;
 
     const bannedSessionRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/session', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/session', {
         headers: { Cookie: cookiePair },
       }),
       env,
@@ -626,7 +659,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     expect(bannedSessionRes.status).toBe(401);
 
     const bannedOverviewRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/overview', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/overview', {
         headers: { Cookie: cookiePair },
       }),
       env,
@@ -661,7 +694,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 9. Logout CSRF check -> 403
     const logoutCsrfRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/logout', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/logout', {
         method: 'POST',
         headers: { Cookie: cookiePair, Origin: 'https://evil.example' },
       }),
@@ -671,7 +704,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // 10. Logout clears cookie and revokes upstream session (even if upstream throws)
     const logoutRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/logout', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/logout', {
         method: 'POST',
         headers: {
           Cookie: cookiePair,
@@ -689,7 +722,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // Verify old cookie no longer authenticates
     const afterLogoutRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/session', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/session', {
         headers: { Cookie: cookiePair },
       }),
       env,
@@ -699,7 +732,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     // Best-effort sign-out resilience
     mockId.state.failSignOut = true;
     const resilientLogoutRes = await app.fetch(
-      new Request('https://form.sensor-cloud.org/admin/api/v1/auth/logout', {
+      new Request('https://form.sensor-cloud.org/api/manage/v1/auth/logout', {
         method: 'POST',
         headers: {
           Cookie: cookiePair,

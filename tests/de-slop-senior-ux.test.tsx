@@ -673,3 +673,311 @@ describe('Batch 3 (TDD): 第 3 步核对页分段修改直跳与回执页打印�
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 });
+
+import type {
+  AdminOverviewResponse,
+  AdminSubmissionRow,
+  AdminSubmissionsListResponse,
+} from '../shared/schema-types';
+import { MEDICAL_TEMPLATE_VERSION } from '../shared/template';
+import { AdminPage } from '../src/admin/AdminPage';
+import { AnswerDrawer } from '../src/admin/AnswerDrawer';
+import {
+  PublishModal,
+  beijingDateAndTimeToEpochSeconds,
+  epochSecondsToBeijingDateAndTime,
+} from '../src/admin/PublishModal';
+
+function walkSrcUiFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkSrcUiFiles(full));
+    } else if (/\.(css|ts|tsx)$/.test(entry.name) && !entry.name.includes('export')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+describe('Batch 4 (TDD): 管理后台去卡片化工作台、零横向滚动 7 列表格与 GOV.UK v6 16px 浮层规范', () => {
+  beforeEach(() => {
+    installUiTestShims();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('1. 后台删除顶部 4 张 KPI 白卡与常驻容量大框：页签内嵌计数、容量为 0 时折入气泡且清理按钮禁用、导出收拢为单一“导出 Excel”下拉菜单、7 列表格零横向滚动且无行内红色直删', async () => {
+    const cleanOverview: AdminOverviewResponse = {
+      totalActive: 2,
+      todayActive: 1,
+      totalDeleted: 0,
+      totalFileBytes: 0,
+      quotaLimitBytes: 5_000_000_000,
+      usedBytes: 0,
+      reservedBytes: 0,
+      remainingBytes: 5_000_000_000,
+      orphanCandidateCount: 0,
+      config: {
+        slug: 'instrument-survey-2026',
+        title: '高端医疗装备征集与需求调研',
+        notice: '',
+        isOpen: true,
+        closesAt: null,
+        updatedAt: 1_797_700_000,
+      },
+    };
+
+    const hospRow: AdminSubmissionRow = {
+      seq: 2,
+      receipt: 'F261219-HOSP02',
+      previousReceipt: null,
+      status: 'active',
+      submittedAt: 1_797_700_000,
+      deletedAt: null,
+      answers: {
+        templateVersion: MEDICAL_TEMPLATE_VERSION,
+        enterpriseType: 'hospital',
+        hospitalName: '中国医学科学院北京协和医院',
+        department: '放射科',
+        expertName: '陈主任',
+        title: '主任医师',
+        phone: '010-69156114',
+        demands: [
+          {
+            equipmentName: '光子计数能谱CT',
+            targetDisease: '早期肺结节精准定性',
+            currentOrigin: '进口',
+            brandAndYear: '西门子 2023年',
+            existingProblems: '维保昂贵',
+            futureRequirements: '亚毫米空间分辨',
+            willingToTrial: '愿意',
+          },
+          {
+            equipmentName: '超高场7.0T磁共振',
+            targetDisease: '脑微结构定量成像',
+            currentOrigin: '暂未配置',
+            brandAndYear: '',
+            existingProblems: '',
+            futureRequirements: '多核素全身并行发射',
+            willingToTrial: '视情况而定',
+          },
+        ],
+      },
+      files: [],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('/admin/api/v1/overview')) {
+        return new Response(JSON.stringify(cleanOverview), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/admin/api/v1/submissions')) {
+        const resp: AdminSubmissionsListResponse = {
+          items: [hospRow],
+          nextCursor: null,
+          maxSeq: 2,
+        };
+        return new Response(JSON.stringify(resp), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    await act(async () => {
+      renderAntd(<AdminPage />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('中国医学科学院北京协和医院')).toBeTruthy();
+    });
+
+    // 1) 顶部 4 张 KPI 卡片与旧版整行 .itei-quota-bar 彻底移除，计数并入页签，收集状态并入顶栏
+    expect(document.querySelector('.itei-kpi-grid')).toBeNull();
+    expect(document.querySelector('.itei-quota-bar')).toBeNull();
+    expect(document.body.textContent).toContain('有效记录 (2)');
+    expect(document.body.textContent).toContain('回收站 (0)');
+    expect(document.body.textContent).toContain('今日新增 1');
+    expect(screen.getByRole('button', { name: /收集中 · 收集设置与二维码/ })).toBeTruthy();
+
+    // 2) 容量正常且孤儿附件为 0 时默认收拢在“附件空间”气泡内，点击展开且清理按钮为禁用态
+    expect(screen.queryByRole('region', { name: '项目附件容量' })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /附件空间/ }));
+    });
+    const quotaRegion = await screen.findByRole('region', { name: '项目附件容量' });
+    expect(quotaRegion.textContent).toContain('5.00 GB');
+    const cleanBtn = within(quotaRegion).getByRole('button', {
+      name: /清理过期未提交附件（0）/,
+    }) as HTMLButtonElement;
+    expect(cleanBtn.disabled).toBe(true);
+
+    // 3) 导出收拢为简洁单一的“导出 Excel”下拉菜单（Q9）
+    expect(screen.getByRole('button', { name: /导出 Excel/ })).toBeTruthy();
+
+    // 4) 表格严格收敛为 7 列业务列（含勾选列共 8 个 th），无 fixed 冻结列，医院摘要清晰且行内零“移入回收站”红色按钮
+    const tableHeaders = Array.from(document.querySelectorAll('.itei-table thead th')).map((th) =>
+      th.textContent?.trim(),
+    );
+    expect(tableHeaders).toHaveLength(8);
+    expect(document.querySelectorAll('.ant-table-cell-fix-right')).toHaveLength(0);
+    expect(document.body.textContent).toContain('光子计数能谱CT（共 2 项装备）');
+    expect(document.body.textContent).toContain('放射科 · 主任医师');
+    expect(screen.queryByRole('button', { name: '移入回收站' })).toBeNull();
+  });
+
+  it('2. AnswerDrawer 与 PublishModal 严格遵循 GOV.UK Frontend v6.0 CHANGELOG：16px 字号下限、零 size="small"、抽屉底栏二次确认移入回收站、结构化北京时间日期时间输入', async () => {
+    // 验证纯 UTC 锚定北京时间日期时间双向转换
+    expect(beijingDateAndTimeToEpochSeconds('2026-12-31', '23:59')).toBe(1_798_732_740);
+    expect(epochSecondsToBeijingDateAndTime(1_798_732_740)).toEqual({
+      date: '2026-12-31',
+      time: '23:59',
+    });
+    expect(beijingDateAndTimeToEpochSeconds('', '')).toBeNull();
+    expect(Number.isNaN(beijingDateAndTimeToEpochSeconds('2026-02-29', '10:00') ?? 0)).toBe(true);
+
+    // 静态扫描全站所有 UI 样式与组件文件：零 12px/13px/15px 字号、零 500/600 字重、浮层零 size="small"
+    const uiFiles = walkSrcUiFiles(path.join(REPO_ROOT, 'src'));
+    const badInlineFont = /fontSize\s*:\s*(?:10|11|12|13|15)\b|font-size\s*:\s*(?:10|11|12|13|15)px\b/;
+    const badWeight = /fontWeight\s*:\s*(?:500|600)\b|font-weight\s*:\s*(?:500|600)\b/;
+    const hits: string[] = [];
+    for (const file of uiFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      content.split(/\r?\n/).forEach((line, idx) => {
+        if (badInlineFont.test(line) || badWeight.test(line)) {
+          hits.push(`${path.relative(REPO_ROOT, file)}:${idx + 1}: ${line.trim()}`);
+        }
+      });
+    }
+    expect(hits).toEqual([]);
+
+    for (const overlayRel of ['src/admin/AnswerDrawer.tsx', 'src/admin/PublishModal.tsx']) {
+      const code = readRepoFile(overlayRel);
+      expect(code).not.toMatch(/size\s*=\s*["']small["']/);
+      expect(code).not.toContain('datetime-local');
+    }
+
+    // 渲染 AnswerDrawer 验证顶部仅“关闭”，底部“移入回收站”须经 Popconfirm 确认才调用回调
+    const onToggle = vi.fn();
+    const sampleRow: AdminSubmissionRow = {
+      seq: 9,
+      receipt: 'F261219-DRW09',
+      previousReceipt: null,
+      status: 'active',
+      submittedAt: 1_797_700_000,
+      deletedAt: null,
+      answers: {
+        templateVersion: MEDICAL_TEMPLATE_VERSION,
+        enterpriseType: 'part',
+        enterprise: '上海奕瑞光电子科技股份有限公司',
+        contactName: '林工',
+        phone: '13933334444',
+        productName: '高帧速CMOS探测器',
+        category: '关键零部件',
+        supportingMachine: '血管造影X射线机',
+        part: {
+          techItem: 'CMOS平板探测器',
+          indicator: '像素尺寸',
+          intl: 'Varex：≤100μm',
+          domestic: '奕瑞：≤120μm',
+          goal2030: '≤95μm',
+          goal2035: '≤75μm',
+          evidence: '',
+        },
+      },
+      files: [],
+    };
+
+    await act(async () => {
+      renderAntd(
+        <AnswerDrawer
+          open
+          row={sampleRow}
+          onClose={() => {}}
+          onToggleStatus={onToggle}
+        />,
+      );
+    });
+
+    const trashBtn = screen.getByRole('button', { name: '移入回收站' });
+    await act(async () => {
+      fireEvent.click(trashBtn);
+    });
+    expect(onToggle).toHaveBeenCalledTimes(0);
+    const confirmBtn = await screen.findByRole('button', { name: /确认移入/ });
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    // 渲染 PublishModal 验证 4 渠道 44px 卡片与结构化日期+时间输入可正常保存 PATCH /admin/api/v1/config
+    const savedBodies: unknown[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/admin/api/v1/config') && init?.method === 'PATCH') {
+        const parsed = JSON.parse(String(init.body));
+        savedBodies.push(parsed);
+        return new Response(
+          JSON.stringify({
+            config: {
+              slug: 'instrument-survey-2026',
+              title: '高端医疗装备征集与需求调研',
+              isOpen: parsed.isOpen,
+              closesAt: parsed.closesAt,
+              notice: parsed.notice,
+              updatedAt: 1_797_700_100,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const onSaved = vi.fn();
+    await act(async () => {
+      renderAntd(
+        <PublishModal
+          open
+          config={{
+            slug: 'instrument-survey-2026',
+            title: '高端医疗装备征集与需求调研',
+            isOpen: true,
+            closesAt: null,
+            notice: '',
+            updatedAt: 1_797_700_000,
+          }}
+          onClose={() => {}}
+          onSaved={onSaved}
+        />,
+      );
+    });
+
+    const dateInput = screen.getByLabelText('截止日期（北京时间）') as HTMLInputElement;
+    const timeInput = screen.getByLabelText('截止时间（北京时间）') as HTMLInputElement;
+    expect(dateInput.type).toBe('date');
+    expect(timeInput.type).toBe('time');
+
+    await act(async () => {
+      fireEvent.change(dateInput, { target: { value: '2026-12-31' } });
+      fireEvent.change(timeInput, { target: { value: '23:59' } });
+      fireEvent.click(screen.getByRole('button', { name: /保存设置/ }));
+    });
+
+    await waitFor(() => {
+      expect(savedBodies).toHaveLength(1);
+    });
+    expect((savedBodies[0] as { closesAt: number }).closesAt).toBe(1_798_732_740);
+  });
+});

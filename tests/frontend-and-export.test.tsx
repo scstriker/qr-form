@@ -749,15 +749,18 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     expect(quotaSection.textContent).toContain('剩余容量 3.75 GB');
     expect(quotaSection.textContent).toContain('总上限 5.00 GB');
     expect(
-      screen.getByRole('button', { name: /清理超 24 小时未绑定附件（3）/ }),
+      screen.getByRole('button', { name: /清理过期未提交附件（3）/ }),
     ).toBeTruthy();
 
     expect(screen.getByText('全部类型')).toBeTruthy();
     expect(screen.getAllByText('整机企业').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('零部件企业').length).toBeGreaterThanOrEqual(1);
 
-    expect(screen.getByRole('button', { name: '导出整机侧' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '导出部件侧' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /导出 Excel/ }));
+    });
+    expect(await screen.findByText('导出整机侧')).toBeTruthy();
+    expect(await screen.findByText('导出部件侧')).toBeTruthy();
 
     // 切换企业类型筛选为“整机企业”触发带 enterpriseType=whole 的查询
     const filterWholeRadio = document.querySelector<HTMLInputElement>(

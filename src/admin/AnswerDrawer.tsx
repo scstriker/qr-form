@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, Drawer, Space } from 'antd';
+import { Button, Drawer, Popconfirm } from 'antd';
 import type {
   AdminSubmissionRow,
   FormTemplate,
@@ -33,7 +33,7 @@ function formatAttachmentBytes(sizeBytes: number): string {
 
 function renderTextValue(value: string | undefined | null): React.ReactNode {
   if (value === undefined || value === null || value.trim() === '') {
-    return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
+    return <span style={{ color: 'var(--ink-muted)' }}>未填写</span>;
   }
   return value;
 }
@@ -92,24 +92,32 @@ function renderAttachmentRow(att: SubmissionAttachmentItem): React.ReactElement 
         flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: '8px 16px',
-        padding: '10px 14px',
-        border: '1px solid var(--border)',
+        gap: '10px 16px',
+        padding: '12px 16px',
+        border: '1px solid var(--border-strong)',
         backgroundColor: 'var(--surface-sunken)',
       }}
     >
-      <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+      <div style={{ minWidth: 0, flex: '1 1 260px' }}>
         <div
           style={{
-            fontWeight: 600,
-            fontSize: 14,
+            fontWeight: 'var(--font-bold)',
+            fontSize: 'var(--text-base)',
+            lineHeight: 'var(--leading-base)',
             color: 'var(--ink)',
             wordBreak: 'break-word',
           }}
         >
           {displayName}
         </div>
-        <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+        <div
+          className="tabular-nums"
+          style={{
+            fontSize: 'var(--text-base)',
+            lineHeight: 'var(--leading-base)',
+            color: 'var(--ink-muted)',
+          }}
+        >
           {sizeLabel}（{att.sizeBytes} 字节）
         </div>
       </div>
@@ -117,21 +125,8 @@ function renderAttachmentRow(att: SubmissionAttachmentItem): React.ReactElement 
       <a
         href={downloadUrl}
         download={displayName}
-        className="ant-btn ant-btn-default ant-btn-sm"
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: 32,
-          padding: '0 12px',
-          border: '1px solid var(--brand-navy)',
-          borderRadius: 2,
-          backgroundColor: 'var(--surface)',
-          color: 'var(--brand-navy)',
-          fontSize: 13,
-          fontWeight: 600,
-          textDecoration: 'none',
-        }}
+        className="itei-upload-btn"
+        style={{ textDecoration: 'none' }}
       >
         下载附件
       </a>
@@ -140,10 +135,10 @@ function renderAttachmentRow(att: SubmissionAttachmentItem): React.ReactElement 
 }
 
 /**
- * Strictly read-only submission detail drawer:
- * - Pure text rendering (`white-space: pre-wrap`), zero HTML injection
- * - Full nested presentation for whole enterprise, independent part enterprise, and hospital clinical demand survey
- * - Graceful key-value fallback for legacy historical records
+ * GOV.UK Frontend v6.0 aligned read-only submission detail drawer:
+ * - Minimum 16px type floor (#6417), zero compact-size controls
+ * - Borderless high-contrast status & entity tags (#6646)
+ * - Safe top-right "关闭" button; destructive "移入回收站" isolated in bottom footer with Popconfirm
  */
 export function AnswerDrawer({
   open,
@@ -182,27 +177,44 @@ export function AnswerDrawer({
   return (
     <Drawer
       open={open}
-      width={680}
+      width={760}
       placement="right"
       onClose={onClose}
       title={drawerTitle}
-      extra={
-        row ? (
-          <Space size={8}>
-            {onToggleStatus && (
+      extra={row ? <Button onClick={onClose}>关闭</Button> : null}
+      footer={
+        row && onToggleStatus ? (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+            }}
+          >
+            {isDeleted ? (
               <Button
-                size="small"
-                danger={!isDeleted}
+                type="primary"
                 loading={toggling}
                 onClick={() => void handleToggle()}
               >
-                {isDeleted ? '恢复' : '移入回收站'}
+                恢复记录
               </Button>
+            ) : (
+              <Popconfirm
+                title="确认将该条记录移入回收站？"
+                okText="确认移入"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => void handleToggle()}
+              >
+                <Button danger loading={toggling}>
+                  移入回收站
+                </Button>
+              </Popconfirm>
             )}
-            <Button size="small" onClick={onClose}>
-              关闭
-            </Button>
-          </Space>
+            <Button onClick={onClose}>关闭详情</Button>
+          </div>
         ) : null
       }
     >
@@ -212,6 +224,15 @@ export function AnswerDrawer({
           <div className="itei-review-group">
             <div className="itei-review-group__head">
               <h3 className="itei-review-group__title">提交元信息</h3>
+              <span
+                className={
+                  isDeleted
+                    ? 'itei-tag itei-tag--lg itei-tag--danger'
+                    : 'itei-tag itei-tag--lg itei-tag--active'
+                }
+              >
+                {isDeleted ? '回收站' : '有效记录'}
+              </span>
             </div>
             <table className="itei-review-table">
               <tbody>
@@ -227,10 +248,6 @@ export function AnswerDrawer({
                   <th scope="row">提交时间</th>
                   <td className="tabular-nums">{formatBeijingTime(row.submittedAt)}</td>
                 </tr>
-                <tr>
-                  <th scope="row">状态</th>
-                  <td>{isDeleted ? '回收站' : '有效记录'}</td>
-                </tr>
                 {row.previousReceipt ? (
                   <tr>
                     <th scope="row">前序回执号</th>
@@ -241,20 +258,19 @@ export function AnswerDrawer({
             </table>
           </div>
 
-          {/* 2. 业务内容：整机企业 / 零部件企业 / 医疗机构 vs 旧库历史数据平铺兜底 */}
+          {/* 2. 业务内容 */}
           {isMedicalSubmissionAnswers(row.answers) ? (
             row.answers.enterpriseType === 'hospital' ? (
               <>
                 <div className="itei-review-group">
                   <div className="itei-review-group__head">
                     <h3 className="itei-review-group__title">填报专家信息</h3>
+                    <span className="itei-tag itei-tag--lg itei-tag--active">
+                      医疗机构
+                    </span>
                   </div>
                   <table className="itei-review-table">
                     <tbody>
-                      <tr>
-                        <th scope="row">填报主体</th>
-                        <td>医疗机构</td>
-                      </tr>
                       <tr>
                         <th scope="row">所在单位</th>
                         <td>{row.answers.hospitalName}</td>
@@ -297,17 +313,14 @@ export function AnswerDrawer({
                 <div className="itei-review-group">
                   <div className="itei-review-group__head">
                     <h3 className="itei-review-group__title">填报信息</h3>
+                    <span className="itei-tag itei-tag--lg itei-tag--info">
+                      {row.answers.enterpriseType === 'whole'
+                        ? '整机企业'
+                        : '零部件企业'}
+                    </span>
                   </div>
                   <table className="itei-review-table">
                     <tbody>
-                      <tr>
-                        <th scope="row">填报主体</th>
-                        <td>
-                          {row.answers.enterpriseType === 'whole'
-                            ? '整机企业'
-                            : '零部件企业'}
-                        </td>
-                      </tr>
                       <tr>
                         <th scope="row">企业名称</th>
                         <td>{row.answers.enterprise}</td>
@@ -317,7 +330,7 @@ export function AnswerDrawer({
                         <td>{row.answers.contactName}</td>
                       </tr>
                       <tr>
-                        <th scope="row">手机号</th>
+                        <th scope="row">联系电话</th>
                         <td className="tabular-nums">{row.answers.phone}</td>
                       </tr>
                     </tbody>
@@ -415,6 +428,9 @@ export function AnswerDrawer({
             <div className="itei-review-group">
               <div className="itei-review-group__head">
                 <h3 className="itei-review-group__title">历史记录内容</h3>
+                <span className="itei-tag itei-tag--lg itei-tag--neutral">
+                  历史记录
+                </span>
               </div>
               <table className="itei-review-table">
                 <tbody>
@@ -449,7 +465,7 @@ export function AnswerDrawer({
             </div>
           )}
 
-          {/* 3. 附件区域（仅企业侧或含历史附件时展示） */}
+          {/* 3. 附件区域 */}
           {(!isMedicalSubmissionAnswers(row.answers) ||
             row.answers.enterpriseType !== 'hospital' ||
             sortedFiles.length > 0) && (
@@ -457,13 +473,15 @@ export function AnswerDrawer({
               <div className="itei-review-group__head">
                 <h3 className="itei-review-group__title">证明材料附件</h3>
               </div>
-              <div style={{ padding: 14 }}>
+              <div style={{ padding: 16 }}>
                 {sortedFiles.length > 0 ? (
-                  <div style={{ display: 'grid', gap: 10 }}>
+                  <div style={{ display: 'grid', gap: 12 }}>
                     {sortedFiles.map(renderAttachmentRow)}
                   </div>
                 ) : (
-                  <div style={{ fontSize: 14, color: 'var(--ink-muted)' }}>无</div>
+                  <div style={{ fontSize: 'var(--text-base)', color: 'var(--ink-muted)' }}>
+                    无附件
+                  </div>
                 )}
               </div>
             </div>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Radio, Space, Table } from 'antd';
+import { Button, Dropdown, Input, Popconfirm, Popover, Radio, Space, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type {
   AdminOverviewResponse,
@@ -34,45 +34,80 @@ function formatBytesText(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
 }
 
-function resolveEnterpriseName(row: AdminSubmissionRow): string {
+function resolveUnitDisplay(row: AdminSubmissionRow): {
+  primary: string;
+  secondary: string | null;
+} {
   if (isMedicalSubmissionAnswers(row.answers)) {
     if (row.answers.enterpriseType === 'hospital') {
-      return row.answers.hospitalName || '—';
+      const dept = row.answers.department?.trim();
+      const title = row.answers.title?.trim();
+      const subParts = [dept, title].filter(Boolean);
+      return {
+        primary: row.answers.hospitalName || '—',
+        secondary: subParts.length > 0 ? subParts.join(' · ') : null,
+      };
     }
-    return row.answers.enterprise || '—';
+    return {
+      primary: row.answers.enterprise || '—',
+      secondary: null,
+    };
   }
   const raw =
     row.answers.enterprise ??
     row.answers.hospitalName ??
     row.answers.enterpriseName ??
     row.answers.companyName;
-  return typeof raw === 'string' && raw.trim() ? raw.trim() : '—';
+  return {
+    primary: typeof raw === 'string' && raw.trim() ? raw.trim() : '—',
+    secondary: null,
+  };
 }
 
-function resolveEnterpriseTypeLabel(row: AdminSubmissionRow): string {
+function resolveEnterpriseTypeMeta(row: AdminSubmissionRow): {
+  label: string;
+  tagClass: string;
+} {
   const rawType = row.answers.enterpriseType;
-  if (rawType === 'whole') return '整机企业';
-  if (rawType === 'part') return '零部件企业';
-  if (rawType === 'hospital') return '医疗机构';
-  return '历史记录';
+  if (rawType === 'whole') {
+    return { label: '整机企业', tagClass: 'itei-tag itei-tag--info' };
+  }
+  if (rawType === 'part') {
+    return { label: '零部件企业', tagClass: 'itei-tag itei-tag--info' };
+  }
+  if (rawType === 'hospital') {
+    return { label: '医疗机构', tagClass: 'itei-tag itei-tag--active' };
+  }
+  return { label: '历史记录', tagClass: 'itei-tag itei-tag--neutral' };
 }
 
-function resolveContactCell(row: AdminSubmissionRow): string {
+function resolveContactCell(row: AdminSubmissionRow): {
+  name: string;
+  phone: string | null;
+} {
   if (isMedicalSubmissionAnswers(row.answers)) {
     if (row.answers.enterpriseType === 'hospital') {
-      return `${row.answers.expertName}（${row.answers.phone}）`;
+      return {
+        name: row.answers.expertName || '—',
+        phone: row.answers.phone || null,
+      };
     }
-    return `${row.answers.contactName}（${row.answers.phone}）`;
+    return {
+      name: row.answers.contactName || '—',
+      phone: row.answers.phone || null,
+    };
   }
   const name =
-    typeof row.answers.contactName === 'string'
+    typeof row.answers.contactName === 'string' && row.answers.contactName.trim()
       ? row.answers.contactName.trim()
-      : typeof row.answers.expertName === 'string'
+      : typeof row.answers.expertName === 'string' && row.answers.expertName.trim()
         ? row.answers.expertName.trim()
-        : '';
-  const phone = typeof row.answers.phone === 'string' ? row.answers.phone.trim() : '';
-  if (name && phone) return `${name}（${phone}）`;
-  return name || phone || '—';
+        : '—';
+  const phone =
+    typeof row.answers.phone === 'string' && row.answers.phone.trim()
+      ? row.answers.phone.trim()
+      : null;
+  return { name, phone };
 }
 
 function resolveProductSummary(row: AdminSubmissionRow): {
@@ -84,14 +119,18 @@ function resolveProductSummary(row: AdminSubmissionRow): {
       const firstEq = row.answers.demands[0]?.equipmentName || '—';
       const total = row.answers.demands.length;
       return {
-        primary: total > 1 ? `${firstEq} 等 ${total} 项` : firstEq,
-        secondary: `${row.answers.department} · ${row.answers.title}`,
+        primary: total > 1 ? `${firstEq}（共 ${total} 项装备）` : firstEq,
+        secondary: null,
       };
     }
     if (row.answers.enterpriseType === 'whole') {
+      const subCount = row.answers.subforms.length;
       return {
         primary: row.answers.productName,
-        secondary: `${row.answers.productType} · 配套 ${row.answers.subforms.length} 项`,
+        secondary:
+          subCount > 0
+            ? `${row.answers.productType} · 配套 ${subCount} 项`
+            : row.answers.productType,
       };
     }
     return {
@@ -128,6 +167,7 @@ export function AdminPage(): React.ReactElement {
   const [selectedSeqs, setSelectedSeqs] = useState<number[]>([]);
   const [drawerRow, setDrawerRow] = useState<AdminSubmissionRow | null>(null);
   const [publishOpen, setPublishOpen] = useState<boolean>(false);
+  const [quotaPopoverOpen, setQuotaPopoverOpen] = useState<boolean>(false);
 
   const [exportingWhole, setExportingWhole] = useState<boolean>(false);
   const [exportingPart, setExportingPart] = useState<boolean>(false);
@@ -318,16 +358,16 @@ export function AdminPage(): React.ReactElement {
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
-        setStatusNotice(err.error || '错误：清理超 24 小时未绑定附件失败');
+        setStatusNotice(err.error || '错误：清理超 24 小时未提交附件失败');
         return;
       }
       const body = (await res.json()) as { deletedCount: number; freedBytes: number };
       setStatusNotice(
-        `已清理 ${body.deletedCount} 个超 24 小时未绑定附件，释放 ${formatBytesText(body.freedBytes)}`,
+        `已清理 ${body.deletedCount} 个过期未提交附件，释放 ${formatBytesText(body.freedBytes)}`,
       );
       await loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType);
     } catch {
-      setStatusNotice('错误：网络异常，清理未绑定附件失败');
+      setStatusNotice('错误：网络异常，清理过期未提交附件失败');
     } finally {
       setCleaningOrphans(false);
     }
@@ -441,7 +481,7 @@ export function AdminPage(): React.ReactElement {
         : 0;
     const remainingRatio = quotaLimitBytes > 0 ? remainingBytes / quotaLimitBytes : 1;
     const isFull = remainingBytes <= 0;
-    const isLow = !isFull && remainingRatio < 0.1;
+    const isLow = !isFull && remainingRatio <= 0.2;
 
     return {
       quotaLimitBytes,
@@ -462,147 +502,133 @@ export function AdminPage(): React.ReactElement {
   }, [overview?.config.closesAt]);
 
   const isCollectingOpen = Boolean(overview?.config.isOpen) && !isDeadlinePassed;
+  const orphanCount = overview?.orphanCandidateCount ?? 0;
+  const shouldAutoShowQuotaAlert =
+    quotaMetrics.percentUsed >= 80 || orphanCount > 0;
 
   const columns: ColumnsType<AdminSubmissionRow> = useMemo(
     () => [
       {
-        title: '提交编号',
+        title: '编号',
         dataIndex: 'seq',
         key: 'seq',
-        width: 88,
-        fixed: 'left',
+        width: 68,
         align: 'right',
         render: (seq: number) => <span className="tabular-nums">{seq}</span>,
       },
       {
-        title: '提交时间',
-        dataIndex: 'submittedAt',
-        key: 'submittedAt',
-        width: 168,
-        render: (ts: number) => (
-          <span className="tabular-nums">{formatBeijingTime(ts)}</span>
-        ),
-      },
-      {
         title: '填报单位',
         key: 'enterprise',
-        width: 220,
-        ellipsis: { showTitle: true },
         render: (_: unknown, row: AdminSubmissionRow) => {
-          const name = resolveEnterpriseName(row);
+          const unit = resolveUnitDisplay(row);
           return (
-            <span style={{ fontWeight: 600 }} title={name === '—' ? undefined : name}>
-              {name}
-            </span>
+            <div style={{ minWidth: 196 }}>
+              <div
+                style={{ fontWeight: 'var(--font-bold)' }}
+                title={unit.primary === '—' ? undefined : unit.primary}
+              >
+                {unit.primary}
+              </div>
+              {unit.secondary ? (
+                <div className="itei-table-cell-sub">{unit.secondary}</div>
+              ) : null}
+            </div>
           );
         },
       },
       {
         title: '填报主体',
         key: 'enterpriseType',
-        width: 112,
+        width: 116,
         render: (_: unknown, row: AdminSubmissionRow) => {
-          const label = resolveEnterpriseTypeLabel(row);
+          const meta = resolveEnterpriseTypeMeta(row);
+          return <span className={meta.tagClass}>{meta.label}</span>;
+        },
+      },
+      {
+        title: '申报产品 / 攻关装备',
+        key: 'product',
+        render: (_: unknown, row: AdminSubmissionRow) => {
+          const info = resolveProductSummary(row);
           return (
-            <span
-              style={
-                label === '历史记录' ? { color: 'var(--ink-muted)' } : undefined
-              }
-            >
-              {label}
-            </span>
+            <div style={{ minWidth: 210 }}>
+              <div
+                style={{ fontWeight: 'var(--font-bold)' }}
+                title={info.primary === '—' ? undefined : info.primary}
+              >
+                {info.primary}
+              </div>
+              {info.secondary ? (
+                <div className="itei-table-cell-sub tabular-nums">
+                  {info.secondary}
+                </div>
+              ) : null}
+            </div>
           );
         },
       },
       {
         title: '联系人 / 专家',
         key: 'contact',
-        width: 184,
-        render: (_: unknown, row: AdminSubmissionRow) => (
-          <span className="tabular-nums">{resolveContactCell(row)}</span>
-        ),
-      },
-      {
-        title: '申报产品 / 攻关装备',
-        key: 'product',
-        width: 248,
+        width: 168,
         render: (_: unknown, row: AdminSubmissionRow) => {
-          const info = resolveProductSummary(row);
+          const contact = resolveContactCell(row);
           return (
-            <div style={{ minWidth: 0 }}>
-              <div
-                style={{
-                  fontWeight: 500,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-                title={info.primary === '—' ? undefined : info.primary}
-              >
-                {info.primary}
-              </div>
-              {info.secondary && (
-                <div
-                  className="tabular-nums"
-                  style={{ fontSize: 12, color: 'var(--ink-muted)' }}
-                >
-                  {info.secondary}
+            <div>
+              <div>{contact.name}</div>
+              {contact.phone ? (
+                <div className="itei-table-cell-sub tabular-nums">
+                  {contact.phone}
                 </div>
-              )}
+              ) : null}
             </div>
           );
         },
       },
       {
-        title: '附件状态',
-        key: 'attachment',
-        width: 196,
-        render: (_: unknown, row: AdminSubmissionRow) => {
+        title: '提交时间 / 附件',
+        dataIndex: 'submittedAt',
+        key: 'submittedAt',
+        width: 184,
+        render: (ts: number, row: AdminSubmissionRow) => {
           const files = row.files ?? [];
-          if (files.length === 0) {
-            return <span style={{ color: 'var(--ink-muted)' }}>无</span>;
-          }
-          const primaryFile = files[0]!;
-          const sizeText = formatBytesText(primaryFile.sizeBytes);
-          const display = primaryFile.originalName?.trim()
-            ? `${primaryFile.originalName}（${sizeText}）`
-            : `ZIP（${sizeText}）`;
+          const isHospital = row.answers.enterpriseType === 'hospital';
+          const primaryFile = files[0];
+
           return (
-            <a
-              href={`/admin/api/v1/files/${encodeURIComponent(primaryFile.fileId)}?download=1`}
-              onClick={(e) => e.stopPropagation()}
-              title={display}
-              className="tabular-nums"
-              style={{
-                display: 'inline-block',
-                maxWidth: 180,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {display}
-            </a>
+            <div>
+              <div className="tabular-nums">{formatBeijingTime(ts)}</div>
+              {primaryFile ? (
+                <div className="itei-table-cell-sub">
+                  <a
+                    href={`/admin/api/v1/files/${encodeURIComponent(primaryFile.fileId)}?download=1`}
+                    onClick={(e) => e.stopPropagation()}
+                    title={
+                      primaryFile.originalName?.trim()
+                        ? `${primaryFile.originalName}（${formatBytesText(primaryFile.sizeBytes)}）`
+                        : `ZIP（${formatBytesText(primaryFile.sizeBytes)}）`
+                    }
+                    className="tabular-nums"
+                  >
+                    附件（{formatBytesText(primaryFile.sizeBytes)}）
+                  </a>
+                </div>
+              ) : !isHospital ? (
+                <div className="itei-table-cell-sub">无附件</div>
+              ) : null}
+            </div>
           );
         },
       },
       {
-        title: '回执号',
-        dataIndex: 'receipt',
-        key: 'receipt',
-        width: 168,
-        render: (receipt: string) => <span className="code">{receipt}</span>,
-      },
-      {
         title: '操作',
         key: 'actions',
-        width: 176,
-        fixed: 'right',
+        width: viewStatus === 'deleted' ? 156 : 108,
         render: (_: unknown, row: AdminSubmissionRow) => (
           <Space size={12}>
             <button
               type="button"
-              className="itei-notice-bar__action"
+              className="itei-link-btn"
               onClick={(e) => {
                 e.stopPropagation();
                 setDrawerRow(row);
@@ -610,23 +636,18 @@ export function AdminPage(): React.ReactElement {
             >
               查看详情
             </button>
-            <button
-              type="button"
-              className="itei-notice-bar__action"
-              style={{
-                color:
-                  viewStatus === 'active' ? 'var(--brand-red)' : 'var(--link)',
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                void handleBulkStatusChange(
-                  [row.seq],
-                  viewStatus === 'active' ? 'deleted' : 'active',
-                );
-              }}
-            >
-              {viewStatus === 'active' ? '移入回收站' : '恢复'}
-            </button>
+            {viewStatus === 'deleted' ? (
+              <button
+                type="button"
+                className="itei-link-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleBulkStatusChange([row.seq], 'active');
+                }}
+              >
+                恢复
+              </button>
+            ) : null}
           </Space>
         ),
       },
@@ -634,7 +655,104 @@ export function AdminPage(): React.ReactElement {
     [handleBulkStatusChange, viewStatus],
   );
 
-  const orphanCount = overview?.orphanCandidateCount ?? 0;
+  const renderQuotaRegionContent = (className: string) => (
+    <section className={className} aria-label="项目附件容量">
+      <div style={{ flex: '1 1 280px' }}>
+        <div style={{ fontWeight: 'var(--font-bold)', color: 'var(--brand-navy)' }}>
+          项目附件空间
+          {quotaMetrics.isFull ? (
+            <span style={{ marginLeft: 10, color: 'var(--brand-red)' }}>
+              配额已满（无附件答卷仍可正常提交）
+            </span>
+          ) : quotaMetrics.isLow ? (
+            <span style={{ marginLeft: 10, color: 'var(--warning)' }}>
+              剩余空间不足 20%
+            </span>
+          ) : null}
+        </div>
+        <div className="tabular-nums" style={{ marginTop: 4 }}>
+          剩余容量 {formatBytesText(quotaMetrics.remainingBytes)}
+          {' · '}已用 {formatBytesText(quotaMetrics.usedBytes)}
+          {quotaMetrics.reservedBytes > 0
+            ? ` · 待回收 ${formatBytesText(quotaMetrics.reservedBytes)}`
+            : ''}
+          {' / '}总上限 {formatBytesText(quotaMetrics.quotaLimitBytes)}
+        </div>
+        <div className="itei-quota-bar__track" style={{ marginTop: 8 }}>
+          <div
+            className={`itei-quota-bar__fill${
+              quotaMetrics.isFull
+                ? ' itei-quota-bar__fill--danger'
+                : quotaMetrics.isLow
+                  ? ' itei-quota-bar__fill--warning'
+                  : ''
+            }`}
+            style={{ width: `${quotaMetrics.percentUsed.toFixed(2)}%` }}
+          />
+        </div>
+        <div
+          style={{
+            marginTop: 6,
+            fontSize: 'var(--text-sm)',
+            lineHeight: 'var(--leading-sm)',
+            color: 'var(--ink-muted)',
+          }}
+        >
+          单份上限 50 MB（.zip），超 24 小时未提交的临时文件可清理
+        </div>
+      </div>
+
+      <div>
+        <Button
+          danger={orphanCount > 0}
+          disabled={orphanCount === 0}
+          loading={cleaningOrphans}
+          onClick={() => void handleCleanupOrphans()}
+        >
+          清理过期未提交附件（{orphanCount}）
+        </Button>
+      </div>
+    </section>
+  );
+
+  const exportMenuItems = [
+    {
+      key: 'whole',
+      label: '导出整机侧',
+      disabled: isAnyExportBusy,
+    },
+    {
+      key: 'part',
+      label: '导出部件侧',
+      disabled: isAnyExportBusy,
+    },
+    {
+      key: 'hospital',
+      label: '导出医院侧',
+      disabled: isAnyExportBusy,
+    },
+  ];
+
+  const handleExportMenuClick = ({ key }: { key: string }) => {
+    if (key === 'whole') {
+      void handleExportWhole();
+    } else if (key === 'part') {
+      void handleExportPart();
+    } else if (key === 'hospital') {
+      void handleExportHospital();
+    }
+  };
+
+  const totalForCurrentTab =
+    viewStatus === 'active'
+      ? (overview?.totalActive ?? rows.length)
+      : (overview?.totalDeleted ?? rows.length);
+
+  const collectingLabel = overview
+    ? isCollectingOpen
+      ? '收集中'
+      : '已暂停'
+    : '收集设置';
 
   return (
     <AppShell
@@ -648,8 +766,27 @@ export function AdminPage(): React.ReactElement {
             onClick={() => setPublishOpen(true)}
             disabled={!overview}
           >
-            投放二维码
+            <span
+              className={
+                isCollectingOpen
+                  ? 'itei-header-status-dot'
+                  : 'itei-header-status-dot itei-header-status-dot--paused'
+              }
+              aria-hidden="true"
+            />
+            <span>{collectingLabel} · 收集设置与二维码</span>
           </button>
+          <Popover
+            open={quotaPopoverOpen}
+            onOpenChange={setQuotaPopoverOpen}
+            trigger="click"
+            placement="bottomRight"
+            content={renderQuotaRegionContent('itei-quota-panel')}
+          >
+            <button type="button" className="itei-header-btn">
+              附件空间（已用 {formatBytesText(quotaMetrics.usedBytes)}）
+            </button>
+          </Popover>
           <button
             type="button"
             className="itei-header-btn"
@@ -668,130 +805,9 @@ export function AdminPage(): React.ReactElement {
         </div>
       ) : (
         <>
-          {/* 1. 统计概览卡片 */}
-          <div className="itei-kpi-grid">
-            <div className="itei-kpi-tile">
-              <div className="itei-kpi-tile__label">有效提交</div>
-              <div className="itei-kpi-tile__value">
-                {overview?.totalActive ?? 0}
-                <span className="itei-kpi-tile__unit">份</span>
-              </div>
-            </div>
-
-            <div className="itei-kpi-tile">
-              <div className="itei-kpi-tile__label">今日新增</div>
-              <div className="itei-kpi-tile__value">
-                {overview?.todayActive ?? 0}
-                <span className="itei-kpi-tile__unit">份</span>
-              </div>
-            </div>
-
-            <div className="itei-kpi-tile">
-              <div className="itei-kpi-tile__label">回收站</div>
-              <div className="itei-kpi-tile__value">
-                {overview?.totalDeleted ?? 0}
-                <span className="itei-kpi-tile__unit">份</span>
-              </div>
-            </div>
-
-            <div
-              className={`itei-kpi-tile${
-                overview && !isCollectingOpen ? ' itei-kpi-tile--highlight' : ''
-              }`}
-            >
-              <div className="itei-kpi-tile__label">收集状态</div>
-              <div
-                className="itei-kpi-tile__value"
-                style={{
-                  fontSize: 20,
-                  color: isCollectingOpen ? 'var(--success)' : 'var(--brand-red)',
-                }}
-              >
-                {overview ? (isCollectingOpen ? '收集中' : '已暂停') : '—'}
-              </div>
-              {overview?.config.closesAt != null && (
-                <div
-                  className="tabular-nums"
-                  style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}
-                >
-                  截止 {formatBeijingTime(overview.config.closesAt)}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 2. 5.00 GB 项目附件容量面板 (.itei-quota-bar) */}
-          <section className="itei-quota-bar" aria-label="项目附件容量">
-            <div className="itei-quota-bar__head">
-              <div>
-                <span className="itei-quota-bar__title">项目附件存储容量</span>
-                {quotaMetrics.isFull && (
-                  <span
-                    role="status"
-                    style={{
-                      marginLeft: 12,
-                      color: 'var(--brand-red)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    配额已满（无附件填报仍可正常提交）
-                  </span>
-                )}
-                {quotaMetrics.isLow && (
-                  <span
-                    role="status"
-                    style={{
-                      marginLeft: 12,
-                      color: 'var(--warning)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    剩余容量不足 10%
-                  </span>
-                )}
-              </div>
-
-              <div className="itei-quota-bar__stats">
-                <strong style={{ color: 'var(--ink)' }}>
-                  剩余容量 {formatBytesText(quotaMetrics.remainingBytes)}
-                </strong>
-                {' · '}已用 {formatBytesText(quotaMetrics.usedBytes)}
-                {quotaMetrics.reservedBytes > 0
-                  ? ` · 预留/待回收 ${formatBytesText(quotaMetrics.reservedBytes)}`
-                  : ''}
-                {' / '}总上限 {formatBytesText(quotaMetrics.quotaLimitBytes)}
-              </div>
-            </div>
-
-            <div className="itei-quota-bar__track">
-              <div
-                className={`itei-quota-bar__fill${
-                  quotaMetrics.isFull
-                    ? ' itei-quota-bar__fill--danger'
-                    : quotaMetrics.isLow
-                      ? ' itei-quota-bar__fill--warning'
-                      : ''
-                }`}
-                style={{ width: `${quotaMetrics.percentUsed.toFixed(2)}%` }}
-              />
-            </div>
-
-            <div
-              className="itei-quota-bar__meta"
-              style={{ justifyContent: 'space-between', alignItems: 'center' }}
-            >
-              <span>
-                单份附件上限 50.00 MB（.zip）；超 24 小时未绑定答卷的上传文件支持自动与手动回收
-              </span>
-              <Button
-                size="small"
-                loading={cleaningOrphans}
-                onClick={() => void handleCleanupOrphans()}
-              >
-                清理超 24 小时未绑定附件（{orphanCount}）
-              </Button>
-            </div>
-          </section>
+          {shouldAutoShowQuotaAlert && !quotaPopoverOpen
+            ? renderQuotaRegionContent('itei-quota-inline-alert')
+            : null}
 
           {statusNotice && (
             <div
@@ -801,13 +817,13 @@ export function AdminPage(): React.ReactElement {
               role="status"
             >
               <span>{statusNotice}</span>
-              <Button size="small" type="text" onClick={() => setStatusNotice(null)}>
+              <Button type="text" onClick={() => setStatusNotice(null)}>
                 关闭
               </Button>
             </div>
           )}
 
-          {/* 3. 状态筛选、填报主体筛选、关键词检索与三独立 Excel 导出工具栏 */}
+          {/* 单行主次分明工作台工具栏 */}
           <div className="itei-admin-toolbar">
             <div className="itei-admin-toolbar__filters">
               <Radio.Group
@@ -815,9 +831,17 @@ export function AdminPage(): React.ReactElement {
                 value={viewStatus}
                 onChange={(e) => setViewStatus(e.target.value as SubmissionStatus)}
               >
-                <Radio.Button value="active">有效记录</Radio.Button>
-                <Radio.Button value="deleted">回收站</Radio.Button>
+                <Radio.Button value="active">
+                  有效记录 ({overview?.totalActive ?? 0})
+                </Radio.Button>
+                <Radio.Button value="deleted">
+                  回收站 ({overview?.totalDeleted ?? 0})
+                </Radio.Button>
               </Radio.Group>
+
+              <span className="itei-admin-today-badge">
+                今日新增 {overview?.todayActive ?? 0}
+              </span>
 
               <Radio.Group
                 optionType="button"
@@ -834,23 +858,30 @@ export function AdminPage(): React.ReactElement {
 
               <Input.Search
                 allowClear
-                placeholder="检索单位名称、科室、产品/装备、联系人或回执号"
+                placeholder="搜索单位、科室、产品或回执号"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onSearch={(val) => setAppliedQuery(val.trim())}
                 onClear={() => setAppliedQuery('')}
-                style={{ width: 300 }}
+                style={{ width: 296 }}
               />
             </div>
 
             <div className="itei-admin-toolbar__exports">
               {selectedSeqs.length > 0 && viewStatus === 'active' && (
-                <Button
-                  danger
-                  onClick={() => void handleBulkStatusChange(selectedSeqs, 'deleted')}
+                <Popconfirm
+                  title={`确认将已选 ${selectedSeqs.length} 条记录移入回收站？`}
+                  okText="确认移入"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() =>
+                    void handleBulkStatusChange(selectedSeqs, 'deleted')
+                  }
                 >
-                  移入回收站（已选 {selectedSeqs.length} 条）
-                </Button>
+                  <Button danger>
+                    移入回收站（已选 {selectedSeqs.length} 条）
+                  </Button>
+                </Popconfirm>
               )}
 
               {selectedSeqs.length > 0 && viewStatus === 'deleted' && (
@@ -862,44 +893,36 @@ export function AdminPage(): React.ReactElement {
                 </Button>
               )}
 
-              <Button
-                type="primary"
-                loading={exportingWhole}
-                disabled={isAnyExportBusy && !exportingWhole}
-                onClick={() => void handleExportWhole()}
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: exportMenuItems,
+                  onClick: handleExportMenuClick,
+                }}
               >
-                导出整机侧
-              </Button>
+                <Button
+                  type="primary"
+                  loading={exportingWhole || exportingPart || exportingHospital}
+                >
+                  导出 Excel ▾
+                </Button>
+              </Dropdown>
 
-              <Button
-                type="primary"
-                loading={exportingPart}
-                disabled={isAnyExportBusy && !exportingPart}
-                onClick={() => void handleExportPart()}
-              >
-                导出部件侧
-              </Button>
+              {enterpriseType !== 'hospital' ? (
+                <Button
+                  loading={exportingZip}
+                  disabled={isAnyExportBusy && !exportingZip}
+                  onClick={() => void handleExportZip()}
+                >
+                  打包下载附件
+                </Button>
+              ) : null}
 
-              <Button
-                type="primary"
-                loading={exportingHospital}
-                disabled={isAnyExportBusy && !exportingHospital}
-                onClick={() => void handleExportHospital()}
-              >
-                导出医院侧
-              </Button>
 
-              <Button
-                loading={exportingZip}
-                disabled={isAnyExportBusy && !exportingZip}
-                onClick={() => void handleExportZip()}
-              >
-                打包下载附件
-              </Button>
             </div>
           </div>
 
-          {/* 4. 严格只读在线汇总表（每份提交占 1 行） */}
+          {/* 严格只读零横向滚动 7 列在线汇总表 */}
           <div className="itei-table">
             <Table<AdminSubmissionRow>
               rowKey="seq"
@@ -907,7 +930,6 @@ export function AdminPage(): React.ReactElement {
               dataSource={rows}
               loading={loading}
               pagination={false}
-              scroll={{ x: 'max-content' }}
               rowSelection={{
                 selectedRowKeys: selectedSeqs,
                 preserveSelectedRowKeys: true,
@@ -927,13 +949,27 @@ export function AdminPage(): React.ReactElement {
             />
           </div>
 
-          {nextCursor !== null && (
-            <div style={{ textAlign: 'center', marginTop: 16 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              marginTop: 16,
+              color: 'var(--ink-muted)',
+              fontSize: 'var(--text-sm)',
+            }}
+          >
+            <span className="tabular-nums">
+              已显示 {rows.length} / 共 {Math.max(rows.length, totalForCurrentTab)} 条
+            </span>
+            {nextCursor !== null ? (
               <Button loading={loadingMore} onClick={() => void handleLoadMore()}>
                 加载更多
               </Button>
-            </div>
-          )}
+            ) : null}
+          </div>
 
           <PublishModal
             open={publishOpen}

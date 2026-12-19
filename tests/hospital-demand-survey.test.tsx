@@ -611,8 +611,12 @@ describe('医院侧《高端医疗装备需求调研表.xlsx》同构契约、�
       });
       await waitFor(() => {
         expect(screen.getByText('中国医学科学院北京协和医院')).toBeTruthy();
-        expect(screen.getByRole('button', { name: /导出医院侧/ })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /导出 Excel/ })).toBeTruthy();
       });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /导出 Excel/ }));
+      });
+      expect(await screen.findByText('导出医院侧')).toBeTruthy();
 
       // 点击“中国医学科学院北京协和医院”所在行打开 AnswerDrawer，确认两项攻关装备只读完整展示
       await act(async () => {

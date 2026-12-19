@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Input, Modal, Radio, Space, Switch } from 'antd';
+import { Alert, Button, Input, Modal, Space, Switch } from 'antd';
 import type { AdminCollectionConfig } from '../../shared/schema-types';
+import { isValidIsoCalendarDate } from '../../shared/validator';
 
 export interface PublishModalProps {
   open: boolean;
@@ -23,6 +24,7 @@ const QR_TARGET_OPTIONS: readonly {
 ] as const;
 
 const BEIJING_OFFSET_SECONDS = 8 * 3600;
+const STRICT_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 function ensureErrorPrefix(msg: string): string {
   const trimmed = msg.trim();
@@ -30,33 +32,68 @@ function ensureErrorPrefix(msg: string): string {
   return trimmed.startsWith('错误：') ? trimmed : `错误：${trimmed}`;
 }
 
-function epochSecondsToBeijingDatetimeLocal(epochValue: number | null | undefined): string {
-  if (epochValue === null || epochValue === undefined || !Number.isFinite(epochValue)) {
-    return '';
+export function epochSecondsToBeijingDateAndTime(
+  epochValue: number | null | undefined,
+): { date: string; time: string } {
+  if (
+    epochValue === null ||
+    epochValue === undefined ||
+    !Number.isFinite(epochValue)
+  ) {
+    return { date: '', time: '' };
   }
-  const seconds = epochValue > 1e11 ? Math.floor(epochValue / 1000) : Math.floor(epochValue);
+  const seconds =
+    epochValue > 1e11 ? Math.floor(epochValue / 1000) : Math.floor(epochValue);
   const shifted = new Date((seconds + BEIJING_OFFSET_SECONDS) * 1000);
-  if (Number.isNaN(shifted.getTime())) return '';
+  if (Number.isNaN(shifted.getTime())) {
+    return { date: '', time: '' };
+  }
   const yyyy = shifted.getUTCFullYear();
   const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(shifted.getUTCDate()).padStart(2, '0');
   const hh = String(shifted.getUTCHours()).padStart(2, '0');
   const min = String(shifted.getUTCMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+  return {
+    date: `${yyyy}-${mm}-${dd}`,
+    time: `${hh}:${min}`,
+  };
 }
 
-function beijingDatetimeLocalToEpochSeconds(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)
-    ? `${trimmed}:00+08:00`
-    : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)
-      ? `${trimmed}+08:00`
-      : trimmed;
+export function beijingDateAndTimeToEpochSeconds(
+  rawDate: string,
+  rawTime: string,
+): number | null {
+  const dateTrimmed = rawDate.trim();
+  const timeTrimmed = rawTime.trim();
 
-  const parsedMs = Date.parse(normalized);
-  if (Number.isNaN(parsedMs)) return Number.NaN;
-  return Math.floor(parsedMs / 1000);
+  if (!dateTrimmed && !timeTrimmed) {
+    return null;
+  }
+  if (!dateTrimmed && timeTrimmed) {
+    return Number.NaN;
+  }
+  if (!isValidIsoCalendarDate(dateTrimmed)) {
+    return Number.NaN;
+  }
+
+  const resolvedTime = timeTrimmed || '23:59';
+  const timeMatch = STRICT_TIME_REGEX.exec(resolvedTime);
+  if (!timeMatch) {
+    return Number.NaN;
+  }
+
+  const [yStr, mStr, dStr] = dateTrimmed.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  const hour = Number(timeMatch[1]);
+  const minute = Number(timeMatch[2]);
+
+  const utcMs = Date.UTC(year, month - 1, day, hour, minute, 0);
+  if (Number.isNaN(utcMs)) {
+    return Number.NaN;
+  }
+  return Math.floor(utcMs / 1000) - BEIJING_OFFSET_SECONDS;
 }
 
 function unwrapConfigPayload(payload: unknown): AdminCollectionConfig | null {
@@ -82,7 +119,9 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       // Fallback below
     }
   }
-  if (typeof document === 'undefined') return false;
+  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') {
+    return false;
+  }
   const textarea = document.createElement('textarea');
   textarea.value = text;
   textarea.setAttribute('readonly', 'true');
@@ -93,7 +132,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   textarea.select();
   let copied = false;
   try {
-    copied = document.execCommand('copy');
+    copied = Boolean(document.execCommand('copy'));
   } finally {
     document.body.removeChild(textarea);
   }
@@ -107,7 +146,8 @@ export function PublishModal({
   onSaved,
 }: PublishModalProps): React.ReactElement {
   const [isOpenState, setIsOpenState] = useState<boolean>(true);
-  const [closesAtInput, setClosesAtInput] = useState<string>('');
+  const [closesDateInput, setClosesDateInput] = useState<string>('');
+  const [closesTimeInput, setClosesTimeInput] = useState<string>('');
   const [noticeInput, setNoticeInput] = useState<string>('');
   const [qrMode, setQrMode] = useState<QrTargetMode>('unified');
 
@@ -134,7 +174,9 @@ export function PublishModal({
   useEffect(() => {
     if (!open || !config) return;
     setIsOpenState(Boolean(config.isOpen));
-    setClosesAtInput(epochSecondsToBeijingDatetimeLocal(config.closesAt));
+    const parsedDt = epochSecondsToBeijingDateAndTime(config.closesAt);
+    setClosesDateInput(parsedDt.date);
+    setClosesTimeInput(parsedDt.time);
     setNoticeInput(config.notice ?? '');
     setQrMode('unified');
     setErrorMsg(null);
@@ -210,8 +252,13 @@ export function PublishModal({
       setFeedbackMsg('填报链接已复制');
       setErrorMsg(null);
     } else {
-      setErrorMsg('错误：剪贴板受限，请手动复制链接');
+      setErrorMsg('错误：剪贴板受限，请手动复制下方链接');
     }
+  };
+
+  const handleClearDeadline = () => {
+    setClosesDateInput('');
+    setClosesTimeInput('');
   };
 
   const handleSave = async () => {
@@ -219,9 +266,12 @@ export function PublishModal({
     setErrorMsg(null);
     setFeedbackMsg(null);
 
-    const parsedClosesAt = beijingDatetimeLocalToEpochSeconds(closesAtInput);
+    const parsedClosesAt = beijingDateAndTimeToEpochSeconds(
+      closesDateInput,
+      closesTimeInput,
+    );
     if (parsedClosesAt !== null && Number.isNaN(parsedClosesAt)) {
-      setErrorMsg('错误：自动截止时间格式无效');
+      setErrorMsg('错误：自动截止日期或时间格式无效，请完整选择有效日期与时间');
       return;
     }
 
@@ -268,7 +318,7 @@ export function PublishModal({
       open={open}
       title="收集设置与投放二维码"
       onCancel={onClose}
-      width={720}
+      width={760}
       footer={
         <Space size={12}>
           <Button onClick={onClose} disabled={saving}>
@@ -289,20 +339,33 @@ export function PublishModal({
         <Alert type="error" showIcon={false} message={errorMsg} style={{ marginBottom: 16 }} />
       )}
       {feedbackMsg && !errorMsg && (
-        <Alert type="success" showIcon={false} message={feedbackMsg} style={{ marginBottom: 16 }} />
+        <Alert
+          type="success"
+          showIcon={false}
+          message={feedbackMsg}
+          style={{ marginBottom: 16 }}
+        />
       )}
 
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(264px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
           gap: 24,
           alignItems: 'start',
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div>
-            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>收集状态</div>
+            <div
+              style={{
+                fontWeight: 'var(--font-bold)',
+                fontSize: 'var(--text-base)',
+                marginBottom: 8,
+              }}
+            >
+              收集开关状态
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <Switch
                 checked={isOpenState}
@@ -310,10 +373,11 @@ export function PublishModal({
                 aria-label="收集状态"
               />
               <span
-                style={{
-                  fontWeight: 600,
-                  color: isOpenState ? 'var(--success)' : 'var(--brand-red)',
-                }}
+                className={
+                  isOpenState
+                    ? 'itei-tag itei-tag--lg itei-tag--active'
+                    : 'itei-tag itei-tag--lg itei-tag--danger'
+                }
               >
                 {isOpenState ? '收集中' : '已暂停'}
               </span>
@@ -321,30 +385,58 @@ export function PublishModal({
           </div>
 
           <div>
-            <label
-              htmlFor="itei-closes-at"
-              style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 6 }}
+            <div
+              style={{
+                fontWeight: 'var(--font-bold)',
+                fontSize: 'var(--text-base)',
+                marginBottom: 8,
+              }}
             >
-              截止时间（北京时间）
-            </label>
-            <div style={{ display: 'flex', gap: 8 }}>
+              自动截止时间（北京时间，选填）
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               <input
-                id="itei-closes-at"
-                type="datetime-local"
-                value={closesAtInput}
-                onChange={(e) => setClosesAtInput(e.target.value)}
+                id="itei-closes-date"
+                type="date"
+                aria-label="截止日期（北京时间）"
+                value={closesDateInput}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setClosesDateInput(nextDate);
+                  if (nextDate && !closesTimeInput) {
+                    setClosesTimeInput('23:59');
+                  }
+                }}
                 style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: 40,
+                  flex: '1 1 144px',
+                  minHeight: 'var(--control-height)',
                   padding: '0 10px',
                   border: '1px solid var(--border-strong)',
                   borderRadius: 2,
                   fontFamily: 'var(--font-sans)',
-                  fontSize: 14,
+                  fontSize: 'var(--text-base)',
                 }}
               />
-              <Button onClick={() => setClosesAtInput('')} disabled={!closesAtInput}>
+              <input
+                id="itei-closes-time"
+                type="time"
+                aria-label="截止时间（北京时间）"
+                value={closesTimeInput}
+                onChange={(e) => setClosesTimeInput(e.target.value)}
+                style={{
+                  flex: '0 1 116px',
+                  minHeight: 'var(--control-height)',
+                  padding: '0 10px',
+                  border: '1px solid var(--border-strong)',
+                  borderRadius: 2,
+                  fontFamily: 'var(--font-sans)',
+                  fontSize: 'var(--text-base)',
+                }}
+              />
+              <Button
+                onClick={handleClearDeadline}
+                disabled={!closesDateInput && !closesTimeInput}
+              >
                 清空
               </Button>
             </div>
@@ -353,9 +445,14 @@ export function PublishModal({
           <div>
             <label
               htmlFor="itei-notice"
-              style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 6 }}
+              style={{
+                display: 'block',
+                fontWeight: 'var(--font-bold)',
+                fontSize: 'var(--text-base)',
+                marginBottom: 8,
+              }}
             >
-              顶部公告
+              填报页顶部公告（选填）
             </label>
             <Input.TextArea
               id="itei-notice"
@@ -364,7 +461,7 @@ export function PublishModal({
               rows={4}
               maxLength={1000}
               showCount
-              placeholder="选填，展示于填报页顶部"
+              placeholder="选填，填写后将展示于公开填报页顶部"
             />
           </div>
         </div>
@@ -372,41 +469,66 @@ export function PublishModal({
         <div
           style={{
             background: 'var(--surface-sunken)',
-            border: '1px solid var(--border)',
+            border: '1px solid var(--border-strong)',
             padding: 16,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: 12,
+            gap: 14,
           }}
         >
-          <Radio.Group
-            size="small"
-            optionType="button"
-            value={qrMode}
-            onChange={(e) => setQrMode(e.target.value as QrTargetMode)}
-          >
-            {QR_TARGET_OPTIONS.map((opt) => (
-              <Radio.Button key={opt.value} value={opt.value}>
-                {opt.label}
-              </Radio.Button>
-            ))}
-          </Radio.Group>
+          <div style={{ width: '100%' }}>
+            <div
+              style={{
+                fontWeight: 'var(--font-bold)',
+                fontSize: 'var(--text-base)',
+                marginBottom: 8,
+              }}
+            >
+              选择投放渠道二维码
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="二维码投放渠道"
+              className="itei-qr-channel-grid"
+            >
+              {QR_TARGET_OPTIONS.map((opt) => {
+                const selected = qrMode === opt.value;
+                return (
+                  <label
+                    key={opt.value}
+                    className={`itei-radio-option${selected ? ' is-selected' : ''}`}
+                  >
+                    <input
+                      type="radio"
+                      name="qrTargetMode"
+                      value={opt.value}
+                      checked={selected}
+                      onChange={() => setQrMode(opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
 
           <div
             style={{
-              width: 208,
-              height: 208,
+              width: 220,
+              height: 220,
               background: '#ffffff',
               border: '1px solid var(--border)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: 8,
+              padding: 10,
             }}
           >
             {qrLoading ? (
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>生成中</span>
+              <span style={{ fontSize: 'var(--text-base)', color: 'var(--ink-muted)' }}>
+                二维码生成中…
+              </span>
             ) : qrDataUrl ? (
               <img
                 src={qrDataUrl}
@@ -424,8 +546,19 @@ export function PublishModal({
             onFocus={(e) => e.currentTarget.select()}
           />
 
-          <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <Button type="primary" onClick={handleDownloadQr} disabled={!qrDataUrl || qrLoading}>
+          <div
+            style={{
+              width: '100%',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 10,
+            }}
+          >
+            <Button
+              type="primary"
+              onClick={handleDownloadQr}
+              disabled={!qrDataUrl || qrLoading}
+            >
               下载二维码 PNG
             </Button>
             <Button onClick={() => void handleCopyLink()} disabled={!shareUrl}>

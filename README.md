@@ -1,6 +1,6 @@
 # ITEIForm — 高端医疗装备征集与需求调研系统
 
-机械工业仪器仪表综合技术经济研究所（ITEI）高端医疗装备产品征集与临床需求调研在线系统，采用单一 Cloudflare Worker（Static Assets + Hono API + Cloudflare D1 + 私有 R2 + Cloudflare Access + Rate Limiting + Cron Triggers）无服务器架构，部署域名为 `https://form.sensor-cloud.org`。
+机械工业仪器仪表综合技术经济研究所（ITEI）高端医疗装备产品征集与临床需求调研在线系统部署在 `https://form.sensor-cloud.org`。Cloudflare Worker 托管静态资源与 Hono API，使用 D1、私有 R2、Rate Limiting 和 Cron Triggers，管理后台接入 ITEINav 统一身份服务。
 
 ## 核心业务能力与生产契约
 
@@ -23,8 +23,8 @@
      - **`导出部件侧`**：生成 `高端医疗装备产品征集表-部件侧.xlsx`（仅含独立零部件企业记录，每份提交 1 行，附本侧 `附件索引` 工作表）。
      - **`导出医院侧`**：生成 `高端医疗装备需求调研表.xlsx`（仅含医疗机构临床需求调研记录，前 13 列 `A1:M1` 与《高端医疗装备需求调研表.xlsx》原表逐字逐列一致，按“一个装备一行”自动展开并连续编号 `1..N`，第 `14~16` 列附提交编号、回执号与提交时间供审计溯源）。
    - **`打包下载附件`**：使用 `fflate` `ZipPassThrough`（零重压缩）保留企业原始 `.zip` 包本身，按 `{补零提交编号}_{单位名称}_{原文件名}` 规范命名并以 `<= 250 MB` 自动分卷下载。
-5. **零绕过单管理员鉴权**
-   - `/admin/api/*` 强制通过 `jose` 校验 `Cf-Access-Jwt-Assertion` RS256 签名、`iss`、`aud` 与唯一 `ADMIN_EMAIL`，写操作强制核验同源 `Origin`，无任何环境变量鉴权绕过分支。
+5. **单管理员鉴权**
+   - 管理员在 `/admin` 使用邮箱和密码登录。Worker 通过 ITEINav 验证账号和会话，仅允许邮箱与 `ADMIN_EMAIL` 一致的激活账号访问后台。其他激活成员使用正确密码登录时返回 403。写操作校验同源 `Origin`。
 
 ## 本地开发与验证命令
 
@@ -38,14 +38,51 @@ npm run build
 
 ## Cloudflare 部署与增量迁移说明
 
-1. **配置 Cloudflare Zero Trust Access 与 Worker Secrets**
-   - 在 Cloudflare Zero Trust 创建 Self-hosted 应用保护 `form.sensor-cloud.org/admin*`（公开填报路径 `/`、`/f/*` 与 `/api/v1/*` 保持免登录访问），Allow 策略仅放行唯一管理员邮箱。
-   - 通过 `npx wrangler secret put` 注入 `CF_ACCESS_TEAM_DOMAIN`、`CF_ACCESS_AUD`、`ADMIN_EMAIL`（勿写入 `wrangler.jsonc` 明文 `vars`）。
-2. **备份生产库并应用增量迁移与发布**
-   - `migrations/0002_medical_equipment_upgrade.sql` 与 `migrations/0003_hospital_demand_survey.sql` 支持在既有生产库上平滑增量升级：
-   ```bash
-   npx wrangler d1 export itei-form-prod --remote --output=.wrangler/backups/pre-upgrade.sql
-   npm run typecheck && npm test && npm run build
-   npx wrangler d1 migrations apply itei-form-prod --remote
-   npx wrangler deploy
+### 配置 ITEINav 统一身份与 Worker Secrets
+
+- 确认同账号下的 `iteinav-identity` 已部署，使用 `AUTH_MODE=session`，目标管理员账号已激活且不处于 `member_pending` 状态。`IDENTITY` 绑定该服务的 `IdentityDirectory` 入口，`AUTH_SERVICE` 绑定默认入口。
+- 通过 `npx wrangler secret put ADMIN_EMAIL` 设置唯一管理员邮箱。导航站默认地址为 `https://nav.sensor-cloud.org`，仅在实际地址不同时通过 `npx wrangler secret put ITEINAV_AUTH_ORIGIN` 设置实际来源。不要把密码或密钥写入仓库。
+- 无凭证访问 `/admin` 应直接显示内置登录页。若收到指向 `*.cloudflareaccess.com` 的 302，请在 Cloudflare Zero Trust → Access → Applications 移除或绕过覆盖 `form.sensor-cloud.org/admin*` 的旧 OTP 策略，再复核登录入口。
+
+### 生产发布顺序
+
+**推送到 `main` 或合并 PR 即触发生产发布。** 发布前先核对 [deploy.yml](.github/workflows/deploy.yml)。GitHub Actions 会运行检查、构建、应用 D1 迁移并部署 Worker 和静态资源。流水线不会自动导出迁移前备份。本地只负责备份和核验，不重复执行生产迁移或部署。
+
+1. **推送特性分支，先备份再合并。** 本地验证通过后，在特性分支执行以下 PowerShell 命令。有数据库迁移时，核对待执行清单与本次版本一致，确认导出成功、文件非空且备份中的 `d1_migrations` 尚未记录待执行项。任一检查失败就停止发布。
+
+   ```powershell
+   git push -u origin HEAD
+   if ($LASTEXITCODE -ne 0) { throw '特性分支推送失败' }
+   npx wrangler d1 migrations list itei-form-prod --remote
+   if ($LASTEXITCODE -ne 0) { throw '生产迁移清单查询失败' }
    ```
+
+   ```powershell
+   New-Item -ItemType Directory -Force .wrangler/backups -ErrorAction Stop | Out-Null
+   $backup = ".wrangler/backups/itei-form-prod-pre-$(git rev-parse --short HEAD)-$(Get-Date -Format yyyyMMdd-HHmmss).sql"
+   npx wrangler d1 export itei-form-prod --remote --output=$backup
+   if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $backup -ErrorAction Stop).Length -eq 0) { throw '生产库备份失败' }
+   Select-String -LiteralPath $backup -Pattern '^INSERT INTO "?d1_migrations"? '
+   ```
+
+2. **合入并推送 `main`。** 确认远端 D1 备份非空并取得发布负责人确认后，核对远端基线，使用 `--ff-only` 快进合并并推送。无法快进时停止发布，不强推。若待发布迁移发生变化，先重新核对并备份。
+
+3. **跟踪本次提交的 GitHub Actions。** 用实际推上 `main` 的完整 SHA 查询。PR 合并时使用合并后的 SHA。若任务尚未出现，稍后重查。确认远端迁移和部署两步均成功，记录 Worker Version ID。缺少 `CLOUDFLARE_API_TOKEN` 时这两步会被跳过，即使工作流整体显示成功也要核对。
+
+   ```powershell
+   $sha = git rev-parse main  # 本地 main 已与本次发布提交对齐时使用
+   $runId = gh run list --workflow deploy.yml --branch main --event push --commit $sha --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+   if ($LASTEXITCODE -ne 0 -or !$runId) { throw '未查到本次发布任务，请核对 SHA 后重查' }
+   gh run watch $runId --exit-status
+   if ($LASTEXITCODE -ne 0) { throw '请检查 GitHub Actions 日志' }
+   ```
+
+4. **核验公开页面与后台匿名访问。** 对 `https://form.sensor-cloud.org` 发起不带 Cookie 和其他凭证的 GET 请求，禁止自动跟随重定向。
+   - `/api/v1/form/instrument-survey-2026` 返回 200，核对 `template.templateId`、`template.version` 和 `title` 与本次发布预期一致。
+   - `/`、`/f/instrument-survey-2026?side=hospital`、`/?side=hospital`、`/?side=whole`、`/?side=part` 均返回 200 和页面 HTML。
+   - `/admin/api/v1/overview` 和 `/admin/api/v1/auth/session` 都必须返回 401 和 JSON。任一接口返回 200，立即执行 `npx wrangler rollback`。其他不符预期的响应也应停止验收并报告。
+
+5. **验证登录与退出。** 两次 POST 均携带 `Origin: https://form.sensor-cloud.org`。不要记录密码或 Cookie，不提交表单或上传附件。
+   - 向 `/admin/api/v1/auth/login` 提交管理员邮箱和密码，确认返回 200 并设置带 `HttpOnly` 的 `__Secure-iteiform_session` Cookie。
+   - 携带该 Cookie 请求 `GET /admin/api/v1/overview`，确认返回 200、`adminEmail` 与唯一管理员邮箱一致、`authMode` 为 `session`。
+   - 只要登录建立了会话，即使中途核验失败，也要携带该 Cookie 请求 `POST /admin/api/v1/auth/logout`。确认退出成功，使用旧 Cookie 再次请求会话接口应返回 401。

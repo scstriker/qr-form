@@ -7,7 +7,7 @@ import {
   formatUpstreamCookie,
   isAccessJwtConfigured,
   isSameOriginRequest,
-  normalizeAdminEmail,
+  parseAdminEmails,
   normalizeAuthOrigin,
   verifyAccessJwt,
   verifySessionAccount,
@@ -111,8 +111,8 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
       );
     }
 
-    const expectedAdminEmail = normalizeAdminEmail(c.env.ADMIN_EMAIL);
-    if (!expectedAdminEmail || !c.env.IDENTITY || !c.env.AUTH_SERVICE) {
+    const admins = parseAdminEmails(c.env.ADMIN_EMAIL);
+    if (!admins || !c.env.IDENTITY || !c.env.AUTH_SERVICE) {
       return c.json(
         {
           code: 'ACCESS_NOT_CONFIGURED',
@@ -201,7 +201,7 @@ export function createAdminAuthRoutes(): Hono<{ Bindings: Env }> {
       );
     }
 
-    if (account.email.trim().toLowerCase() !== expectedAdminEmail) {
+    if (!admins.has(account.email.trim().toLowerCase())) {
       await revokeUpstreamSession(c.env, origin, token);
       return c.json(
         {

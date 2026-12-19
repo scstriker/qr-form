@@ -23,8 +23,8 @@
      - **`导出部件侧`**：生成 `高端医疗装备产品征集表-部件侧.xlsx`（仅含独立零部件企业记录，每份提交 1 行，附本侧 `附件索引` 工作表）。
      - **`导出医院侧`**：生成 `高端医疗装备需求调研表.xlsx`（仅含医疗机构临床需求调研记录，前 13 列 `A1:M1` 与《高端医疗装备需求调研表.xlsx》原表逐字逐列一致，按“一个装备一行”自动展开并连续编号 `1..N`，第 `14~16` 列附提交编号、回执号与提交时间供审计溯源）。
    - **`打包下载附件`**：使用 `fflate` `ZipPassThrough`（零重压缩）保留企业原始 `.zip` 包本身，按 `{补零提交编号}_{单位名称}_{原文件名}` 规范命名并以 `<= 250 MB` 自动分卷下载。
-5. **单管理员鉴权**
-   - 管理员在 `/admin` 使用邮箱和密码登录。Worker 通过 ITEINav 验证账号和会话，仅允许邮箱与 `ADMIN_EMAIL` 一致的激活账号访问后台。其他激活成员使用正确密码登录时返回 403。写操作校验同源 `Origin`。
+5. **管理员邮箱白名单**
+   - 生产环境由 Cloudflare Access 保护 `/admin*`。Worker 验证 Access 签名或 ITEINav 会话，按完整邮箱匹配 `ADMIN_EMAIL`，写操作校验同源 `Origin`。通过 Access 的管理员可直接进入后台。ITEINav 密码登录另需激活账号。
 
 ## 本地开发与验证命令
 
@@ -40,9 +40,9 @@ npm run build
 
 ### 配置 ITEINav 统一身份与 Worker Secrets
 
-- 确认同账号下的 `iteinav-identity` 已部署，使用 `AUTH_MODE=session`，目标管理员账号已激活且不处于 `member_pending` 状态。`IDENTITY` 绑定该服务的 `IdentityDirectory` 入口，`AUTH_SERVICE` 绑定默认入口。
-- 通过 `npx wrangler secret put ADMIN_EMAIL` 设置唯一管理员邮箱。导航站默认地址为 `https://nav.sensor-cloud.org`，仅在实际地址不同时通过 `npx wrangler secret put ITEINAV_AUTH_ORIGIN` 设置实际来源。不要把密码或密钥写入仓库。
-- 无凭证访问 `/admin` 应直接显示内置登录页。若收到指向 `*.cloudflareaccess.com` 的 302，请在 Cloudflare Zero Trust → Access → Applications 移除或绕过覆盖 `form.sensor-cloud.org/admin*` 的旧 OTP 策略，再复核登录入口。
+- 确认同账号下的 `iteinav-identity` 已部署，使用 `AUTH_MODE=session`。`IDENTITY` 绑定该服务的 `IdentityDirectory` 入口，`AUTH_SERVICE` 绑定默认入口。处于 `member_pending` 状态的账号无法使用 ITEINav 密码登录。
+- 通过 `npx wrangler secret put ADMIN_EMAIL` 设置管理员邮箱，多个地址用英文逗号分隔。单个地址仍然有效，空项、通配符或格式错误会导致整份名单失效。导航站默认地址为 `https://nav.sensor-cloud.org`，仅在实际地址不同时设置 `ITEINAV_AUTH_ORIGIN`。不要把密码或密钥写入仓库。
+- 保留 Cloudflare Zero Trust → Access → Applications 中覆盖 `form.sensor-cloud.org/admin*` 的应用，核对 `CF_ACCESS_TEAM_DOMAIN` 和 `CF_ACCESS_AUD`。Access Allow 策略中的邮箱应与 Worker 白名单一致。首次升级先保留单邮箱部署兼容版本，再扩充 Worker 和 Access 两份名单。回滚到单邮箱版本前先恢复单邮箱配置。
 
 ### 生产发布顺序
 
@@ -80,9 +80,10 @@ npm run build
 4. **核验公开页面与后台匿名访问。** 对 `https://form.sensor-cloud.org` 发起不带 Cookie 和其他凭证的 GET 请求，禁止自动跟随重定向。
    - `/api/v1/form/instrument-survey-2026` 返回 200，核对 `template.templateId`、`template.version` 和 `title` 与本次发布预期一致。
    - `/`、`/f/instrument-survey-2026?side=hospital`、`/?side=hospital`、`/?side=whole`、`/?side=part` 均返回 200 和页面 HTML。
-   - `/admin/api/v1/overview` 和 `/admin/api/v1/auth/session` 都必须返回 401 和 JSON。任一接口返回 200，立即执行 `npx wrangler rollback`。其他不符预期的响应也应停止验收并报告。
+   - 生产环境的 `/admin`、`/admin/api/v1/overview` 和 `/admin/api/v1/auth/session` 应返回 302 并跳转到本团队的 Cloudflare Access 登录页。任一匿名后台 API 返回 200，立即执行 `npx wrangler rollback`。在本地直接请求 Worker 时，两个匿名 API 应返回 401 和 JSON。
 
-5. **验证登录与退出。** 两次 POST 均携带 `Origin: https://form.sensor-cloud.org`。不要记录密码或 Cookie，不提交表单或上传附件。
+5. **验证 Access 和 ITEINav。** 生产环境使用白名单邮箱通过 Access 后，核对后台能显示收集设置、概览返回 200、`adminEmail` 匹配登录邮箱且 `authMode` 为 `access`。仅验证匿名跳转无法发现两层白名单不一致。
+   在独立测试环境验证以下 ITEINav 流程。两次 POST 均携带本站 `Origin`。不要记录密码或 Cookie，不提交表单或上传附件。
    - 向 `/admin/api/v1/auth/login` 提交管理员邮箱和密码，确认返回 200 并设置带 `HttpOnly` 的 `__Secure-iteiform_session` Cookie。
-   - 携带该 Cookie 请求 `GET /admin/api/v1/overview`，确认返回 200、`adminEmail` 与唯一管理员邮箱一致、`authMode` 为 `session`。
+   - 携带该 Cookie 请求 `GET /admin/api/v1/overview`，确认返回 200、`adminEmail` 与登录邮箱一致、`authMode` 为 `session`。
    - 只要登录建立了会话，即使中途核验失败，也要携带该 Cookie 请求 `POST /admin/api/v1/auth/logout`。确认退出成功，使用旧 Cookie 再次请求会话接口应返回 401。

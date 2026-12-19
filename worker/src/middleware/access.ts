@@ -48,12 +48,12 @@ export function isSameOriginRequest(originHeader: string | undefined, requestUrl
   }
 }
 
-export function normalizeAdminEmail(rawEmail: string | undefined): string | null {
-  const email = rawEmail?.trim().toLowerCase() ?? '';
-  if (!email || email.includes('replace_')) {
+export function parseAdminEmails(raw: string | undefined): ReadonlySet<string> | null {
+  const emails = (raw ?? '').split(',').map((email) => email.trim().toLowerCase());
+  if (emails.some((email) => email.includes('replace_') || !/^[^@\s,*]+@[^@\s,*]+\.[^@\s,*]+$/.test(email))) {
     return null;
   }
-  return email;
+  return new Set(emails);
 }
 
 export function normalizeAuthOrigin(rawOrigin: string | undefined): string {
@@ -204,8 +204,8 @@ export async function verifySessionAccount(
     };
   }
 
-  const expectedEmail = normalizeAdminEmail(env.ADMIN_EMAIL);
-  if (!expectedEmail || account.email.trim().toLowerCase() !== expectedEmail) {
+  const admins = parseAdminEmails(env.ADMIN_EMAIL);
+  if (!admins?.has(account.email.trim().toLowerCase())) {
     return {
       ok: false,
       status: 403,
@@ -226,9 +226,9 @@ export async function verifyAccessJwt(
 > {
   const rawTeamDomain = env.CF_ACCESS_TEAM_DOMAIN?.trim() ?? '';
   const expectedAud = env.CF_ACCESS_AUD?.trim() ?? '';
-  const expectedEmail = normalizeAdminEmail(env.ADMIN_EMAIL);
+  const admins = parseAdminEmails(env.ADMIN_EMAIL);
 
-  if (!rawTeamDomain || !expectedAud || !expectedEmail) {
+  if (!rawTeamDomain || !expectedAud || !admins) {
     return {
       ok: false,
       status: 403,
@@ -253,7 +253,7 @@ export async function verifyAccessJwt(
     const tokenEmail =
       typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
 
-    if (!tokenEmail || tokenEmail !== expectedEmail) {
+    if (!admins.has(tokenEmail)) {
       return {
         ok: false,
         status: 403,
@@ -297,11 +297,11 @@ export const requireAdminAccess: MiddlewareHandler<{
 }> = async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
 
-  const expectedEmail = normalizeAdminEmail(c.env.ADMIN_EMAIL);
+  const admins = parseAdminEmails(c.env.ADMIN_EMAIL);
   const accessConfigured = isAccessJwtConfigured(c.env);
   const sessionConfigured = Boolean(c.env.IDENTITY);
 
-  if (!expectedEmail || (!accessConfigured && !sessionConfigured)) {
+  if (!admins || (!accessConfigured && !sessionConfigured)) {
     return c.json(
       {
         code: 'ACCESS_NOT_CONFIGURED',

@@ -164,7 +164,7 @@ function extractSetCookiePair(setCookie: string | null): string {
   return (setCookie ?? '').split(';')[0]!.trim();
 }
 
-describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Single-Admin Allowlist)', () => {
+describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Admin Allowlist)', () => {
   let harness: TestHarnessContext;
   let mockId: ReturnType<typeof createMockIdentity>;
   let env: Env;
@@ -188,6 +188,47 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Sin
 
   afterEach(() => {
     harness.cleanup();
+  });
+
+  it('accepts each exact Access email, including an Access-only admin, and rejects non-members', async () => {
+    const admins = ['external@example.org', TEST_ADMIN_EMAIL, TEST_MEMBER_EMAIL];
+    env.ADMIN_EMAIL = admins.join(', ').toUpperCase();
+    const overview = async (email: string) => app.fetch(
+      new Request('https://form.sensor-cloud.org/admin/api/v1/overview', {
+        headers: { 'Cf-Access-Jwt-Assertion': await harness.signAdminToken({ email }) },
+      }), env,
+    );
+    for (const email of admins) {
+      const result = await overview(email);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({ adminEmail: email, authMode: 'access' });
+    }
+    expect((await overview('x' + TEST_MEMBER_EMAIL)).status).toBe(403);
+    expect((await overview('external@example.org.invalid')).status).toBe(403);
+    env.ADMIN_EMAIL = 'external@example.org, *';
+    expect((await overview('external@example.org')).status).toBe(403);
+  });
+
+  it('checks membership both at password login and on every session request', async () => {
+    const origin = 'https://form.sensor-cloud.org';
+    env.ADMIN_EMAIL = [TEST_ADMIN_EMAIL, 'external@example.org', TEST_MEMBER_EMAIL].join(',');
+    const login = await app.fetch(new Request(origin + '/admin/api/v1/auth/login', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: TEST_MEMBER_EMAIL, password: TEST_MEMBER_PASS }),
+    }), env);
+    expect(login.status).toBe(200);
+    const cookie = extractSetCookiePair(login.headers.get('Set-Cookie'));
+    const get = (path: string) => app.fetch(new Request(origin + '/admin/api/v1/' + path, {
+      headers: { Cookie: cookie },
+    }), env);
+    expect((await get('auth/session')).status).toBe(200);
+    expect(await (await get('overview')).json()).toMatchObject({
+      adminEmail: TEST_MEMBER_EMAIL, authMode: 'session',
+    });
+    env.ADMIN_EMAIL = TEST_ADMIN_EMAIL + ',external@example.org';
+    expect((await get('overview')).status).toBe(403);
+    expect((await get('auth/session')).status).toBe(401);
   });
 
   it('configures LOGIN_LIMIT and ITEINav service bindings in strict JSON wrangler.jsonc', () => {

@@ -283,7 +283,7 @@ body {
   line-height: var(--leading-base);
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 860px) {
   .itei-container--form-wide {
     max-width: var(--form-wide-max);
   }
@@ -725,11 +725,11 @@ body {
   background-color: var(--surface-sunken);
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 860px) {
   .itei-fill-workbench--expanded {
     display: grid;
-    grid-template-columns: minmax(0, 1.62fr) minmax(340px, 1fr);
-    gap: 28px;
+    grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+    gap: 20px;
     align-items: start;
   }
 
@@ -740,9 +740,30 @@ body {
   .itei-fill-workbench--expanded .itei-guide-aside {
     order: 2;
     position: sticky;
-    top: 76px;
-    max-height: calc(100vh - 96px);
+    top: var(--itei-sticky-top, 122px);
+    max-height: calc(100vh - var(--itei-sticky-top, 122px) - 20px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    will-change: transform;
+    transition: transform 140ms ease-out;
+  }
+
+  .itei-fill-workbench--expanded .itei-guide-aside__head {
+    flex-shrink: 0;
+  }
+
+  .itei-fill-workbench--expanded .itei-guide-aside__body {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .itei-fill-workbench--expanded {
+    grid-template-columns: minmax(0, 1.62fr) minmax(340px, 1fr);
+    gap: 28px;
   }
 }
 
@@ -771,6 +792,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.itei-guide-aside__scroll-spacer {
+  flex-shrink: 0;
+  height: var(--itei-guide-bottom-spacer, 0px);
+  pointer-events: none;
 }
 
 .itei-guide-aside__caption {
@@ -816,13 +843,47 @@ body {
   word-break: break-word;
 }
 
+.itei-guide-table--has-active tr:not(.is-focused) th,
+.itei-guide-table--has-active tr:not(.is-focused) td {
+  background-color: var(--surface);
+  color: var(--ink-muted);
+}
+
+.itei-guide-table tr.is-focused {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--brand-navy);
+  outline-offset: -2px;
+}
+
 .itei-guide-table tr.is-focused th,
 .itei-guide-table tr.is-focused td {
-  background-color: var(--surface-selected);
+  background-color: var(--status-info-bg);
+  color: var(--ink);
 }
 
 .itei-guide-table tr.is-focused th {
   color: var(--brand-navy);
+}
+
+.itei-guide-active-badge {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background-color: var(--brand-navy);
+  color: #ffffff;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-bold);
+  white-space: nowrap;
+}
+
+.itei-field--guide-active {
+  background-color: var(--status-info-bg);
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--brand-sky);
+  outline-offset: 6px;
 }
 
 /* In-Flow Step Action Bar */

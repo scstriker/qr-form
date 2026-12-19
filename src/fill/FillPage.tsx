@@ -110,14 +110,26 @@ function readUrlPresetSide(): EnterpriseType | '' {
   return '';
 }
 
+const DEFAULT_STICKY_HEADER_HEIGHT = 112;
+const STICKY_HEADER_GAP = 16;
+
+function measureStickyTopPx(): number {
+  if (typeof document === 'undefined') {
+    return DEFAULT_STICKY_HEADER_HEIGHT + STICKY_HEADER_GAP;
+  }
+  const headerEl = document.querySelector<HTMLElement>('.itei-header-wrap');
+  const height = headerEl ? headerEl.offsetHeight : 0;
+  return (height > 0 ? height : DEFAULT_STICKY_HEADER_HEIGHT) + STICKY_HEADER_GAP;
+}
+
 function detectDesktopGuideDefault(): boolean {
   if (typeof window === 'undefined') return true;
-  if (typeof window.innerWidth === 'number' && window.innerWidth < 1024) {
+  if (typeof window.innerWidth === 'number' && window.innerWidth < 860) {
     return false;
   }
   if (typeof window.matchMedia === 'function') {
     try {
-      if (window.matchMedia('(max-width: 1023px)').matches) {
+      if (window.matchMedia('(max-width: 859px)').matches) {
         return false;
       }
     } catch {
@@ -460,6 +472,20 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   );
   const [wholeGuideTab, setWholeGuideTab] = useState<WholeGuideTab>('primary');
   const [activeGuideKey, setActiveGuideKey] = useState<string | null>(null);
+  const [activeFieldId, setActiveFieldId] = useState<string | null>(null);
+
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const guideAsideRef = useRef<HTMLElement | null>(null);
+  const guideBodyRef = useRef<HTMLDivElement | null>(null);
+  const guideShiftYRef = useRef<number>(0);
+  const activeGuideKeyRef = useRef<string | null>(null);
+  activeGuideKeyRef.current = activeGuideKey;
+  const activeFieldIdRef = useRef<string | null>(null);
+  activeFieldIdRef.current = activeFieldId;
+  const wholeGuideTabRef = useRef<WholeGuideTab>(wholeGuideTab);
+  wholeGuideTabRef.current = wholeGuideTab;
+  const guideExpandedRef = useRef<boolean>(guideExpanded);
+  guideExpandedRef.current = guideExpanded;
 
   // Feedback, dialogs, and receipt state
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -539,6 +565,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     setGuideExpanded(detectDesktopGuideDefault());
     setWholeGuideTab('primary');
     setActiveGuideKey(null);
+    setActiveFieldId(null);
+    guideShiftYRef.current = 0;
     setFieldErrors({});
     setGlobalError(null);
     setIsSubmitting(false);
@@ -1498,6 +1526,293 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     );
   };
 
+  const activateGuideField = useCallback(
+    (guideKey: string, fieldId: string | null, guideTabTarget?: WholeGuideTab) => {
+      setActiveGuideKey(guideKey);
+      setActiveFieldId(fieldId);
+      if (guideTabTarget && enterpriseType === 'whole') {
+        setWholeGuideTab(guideTabTarget);
+      }
+    },
+    [enterpriseType],
+  );
+
+  const isFieldGuideActive = useCallback(
+    (guideKey: string, fieldId: string): boolean => {
+      if (activeFieldId) {
+        return activeFieldId === fieldId;
+      }
+      return activeGuideKey === guideKey;
+    },
+    [activeFieldId, activeGuideKey],
+  );
+
+  const syncStickyHeaderVar = useCallback((): number => {
+    const stickyTop = measureStickyTopPx();
+    const wb = workbenchRef.current;
+    if (wb) {
+      wb.style.setProperty('--itei-sticky-top', `${stickyTop}px`);
+    }
+    return stickyTop;
+  }, []);
+
+  const alignGuideToActiveField = useCallback(() => {
+    syncStickyHeaderVar();
+    const wb = workbenchRef.current;
+    const aside = guideAsideRef.current;
+    const body = guideBodyRef.current;
+    if (!wb || !aside) return;
+
+    const resetAsidePosition = () => {
+      guideShiftYRef.current = 0;
+      aside.style.transform = '';
+      if (body) {
+        body.style.setProperty('--itei-guide-bottom-spacer', '0px');
+        body.scrollTop = 0;
+      }
+    };
+
+    if (!guideExpandedRef.current || (typeof window !== 'undefined' && window.innerWidth < 860)) {
+      resetAsidePosition();
+      return;
+    }
+
+    const key = activeGuideKeyRef.current;
+    if (!key || !body) {
+      guideShiftYRef.current = 0;
+      aside.style.transform = '';
+      if (body) {
+        body.style.setProperty('--itei-guide-bottom-spacer', '0px');
+      }
+      return;
+    }
+
+    const targetId = activeFieldIdRef.current;
+    let activeFieldEl: HTMLElement | null = null;
+    if (targetId) {
+      activeFieldEl = wb.querySelector<HTMLElement>(
+        `[data-guide-field-id="${targetId}"]`,
+      );
+      if (!activeFieldEl) {
+        const byId = document.getElementById(targetId);
+        activeFieldEl = byId?.closest<HTMLElement>('[data-guide-target]') ?? byId;
+      }
+    }
+    if (!activeFieldEl) {
+      activeFieldEl = wb.querySelector<HTMLElement>(`[data-guide-target="${key}"]`);
+    }
+    if (!activeFieldEl) return;
+
+    const controlEl =
+      activeFieldEl.querySelector<HTMLElement>('[data-guide-control]') ??
+      activeFieldEl;
+    const rowEl = aside.querySelector<HTMLElement>(`tr[data-guide-key="${key}"]`);
+    if (!rowEl) return;
+    const tdEl = rowEl.querySelector<HTMLElement>('td') ?? rowEl;
+
+    const wbRect = wb.getBoundingClientRect();
+    const asideRect = aside.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    const controlRect = controlEl.getBoundingClientRect();
+    const tdRect = tdEl.getBoundingClientRect();
+
+    // Degrade gracefully in JSDOM / non-layout environments
+    if (controlRect.height === 0 && tdRect.height === 0 && wbRect.height === 0) {
+      resetAsidePosition();
+      return;
+    }
+
+    const prevShift = guideShiftYRef.current;
+    const unshiftedAsideTop = asideRect.top - prevShift;
+    const bodyOffsetFromAside = bodyRect.top - asideRect.top;
+    const rowOffsetInBody = tdRect.top - bodyRect.top + body.scrollTop;
+    const naturalTdTop = unshiftedAsideTop + bodyOffsetFromAside + rowOffsetInBody;
+    const delta = controlRect.top - naturalTdTop;
+
+    if (delta >= 0) {
+      const maxShift = Math.max(0, wbRect.bottom - unshiftedAsideTop - asideRect.height);
+      const nextShift = Math.min(Math.max(0, delta), maxShift);
+      guideShiftYRef.current = nextShift;
+      aside.style.transform = nextShift > 0.5 ? `translateY(${Math.round(nextShift)}px)` : '';
+      body.style.setProperty('--itei-guide-bottom-spacer', '0px');
+      body.scrollTop = 0;
+    } else {
+      guideShiftYRef.current = 0;
+      aside.style.transform = '';
+      const desiredScrollTop = Math.max(0, -delta);
+      const prevSpacerRaw = getComputedStyle(body).getPropertyValue('--itei-guide-bottom-spacer');
+      const prevSpacer = Number.parseFloat(prevSpacerRaw) || 0;
+      const baseScrollHeight = Math.max(0, body.scrollHeight - prevSpacer);
+      const baseMaxScroll = Math.max(0, baseScrollHeight - body.clientHeight);
+      const extraSpacer = Math.max(0, Math.ceil(desiredScrollTop - baseMaxScroll));
+      body.style.setProperty('--itei-guide-bottom-spacer', `${extraSpacer}px`);
+      body.scrollTop = desiredScrollTop;
+    }
+  }, [syncStickyHeaderVar]);
+
+  const runScrollSpy = useCallback(() => {
+    const stickyTop = syncStickyHeaderVar();
+    const wb = workbenchRef.current;
+    if (!wb) return;
+    const mainEl = wb.querySelector<HTMLElement>('.itei-fill-workbench__main');
+    if (!mainEl) return;
+
+    const viewportHeight = window.innerHeight || 800;
+
+    // Focus priority: keep currently focused control if still inside visible workspace band
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && mainEl.contains(activeEl)) {
+      const focusedField = activeEl.closest<HTMLElement>('[data-guide-target]');
+      if (focusedField) {
+        const focusedRect = activeEl.getBoundingClientRect();
+        const isZeroRect = focusedRect.width === 0 && focusedRect.height === 0;
+        const inBand =
+          !isZeroRect &&
+          focusedRect.bottom >= stickyTop + 24 &&
+          focusedRect.top <= viewportHeight - 40;
+        if (inBand) {
+          const fKey = focusedField.getAttribute('data-guide-target');
+          const fId = focusedField.getAttribute('data-guide-field-id');
+          const fScope = focusedField.getAttribute('data-guide-scope');
+          if (fKey) {
+            if (activeGuideKeyRef.current !== fKey) {
+              setActiveGuideKey(fKey);
+            }
+            if (fId && activeFieldIdRef.current !== fId) {
+              setActiveFieldId(fId);
+            }
+            if (enterpriseType === 'whole' && (fScope === 'primary' || fScope === 'subform')) {
+              if (wholeGuideTabRef.current !== fScope) {
+                setWholeGuideTab(fScope);
+              }
+            }
+          }
+          alignGuideToActiveField();
+          return;
+        }
+      }
+    }
+
+    // Scroll-spy fallback: pick [data-guide-target] closest to reading focal line
+    const targets = Array.from(
+      mainEl.querySelectorAll<HTMLElement>('[data-guide-target]'),
+    );
+    if (targets.length === 0) return;
+
+    const focalY = stickyTop + Math.max(120, (viewportHeight - stickyTop) * 0.32);
+    let bestEl: HTMLElement | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+
+    for (const el of targets) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height === 0 && rect.width === 0) continue;
+      if (rect.bottom < stickyTop || rect.top > viewportHeight) continue;
+      const center = rect.top + Math.min(rect.height, 140) * 0.5;
+      const dist = Math.abs(center - focalY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEl = el;
+      }
+    }
+
+    if (bestEl) {
+      const nextKey = bestEl.getAttribute('data-guide-target');
+      const nextFieldId = bestEl.getAttribute('data-guide-field-id');
+      const nextScope = bestEl.getAttribute('data-guide-scope');
+      if (nextKey && activeGuideKeyRef.current !== nextKey) {
+        setActiveGuideKey(nextKey);
+      }
+      if (nextFieldId && activeFieldIdRef.current !== nextFieldId) {
+        setActiveFieldId(nextFieldId);
+      }
+      if (
+        enterpriseType === 'whole' &&
+        (nextScope === 'primary' || nextScope === 'subform') &&
+        wholeGuideTabRef.current !== nextScope
+      ) {
+        setWholeGuideTab(nextScope);
+      }
+    }
+
+    alignGuideToActiveField();
+  }, [alignGuideToActiveField, enterpriseType, syncStickyHeaderVar]);
+
+  useEffect(() => {
+    if (step !== 2 || receiptMeta !== null) {
+      return;
+    }
+
+    syncStickyHeaderVar();
+    let rafId = 0;
+    let rafPending = false;
+    const scheduleSpy = () => {
+      if (rafPending) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafPending = true;
+        const id = window.requestAnimationFrame(() => {
+          rafPending = false;
+          rafId = 0;
+          runScrollSpy();
+        });
+        if (rafPending) {
+          rafId = id;
+        }
+      } else {
+        runScrollSpy();
+      }
+    };
+
+    window.addEventListener('scroll', scheduleSpy, { passive: true });
+    window.addEventListener('resize', scheduleSpy, { passive: true });
+
+    let headerObserver: ResizeObserver | null = null;
+    const headerEl = document.querySelector<HTMLElement>('.itei-header-wrap');
+    if (headerEl && typeof ResizeObserver !== 'undefined') {
+      headerObserver = new ResizeObserver(() => {
+        scheduleSpy();
+      });
+      headerObserver.observe(headerEl);
+    }
+
+    return () => {
+      window.removeEventListener('scroll', scheduleSpy);
+      window.removeEventListener('resize', scheduleSpy);
+      if (rafId !== 0 && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (headerObserver) {
+        headerObserver.disconnect();
+      }
+    };
+  }, [receiptMeta, runScrollSpy, step, syncStickyHeaderVar]);
+
+  useEffect(() => {
+    if (step !== 2 || receiptMeta !== null) return;
+    const rafId =
+      typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(() => alignGuideToActiveField())
+        : 0;
+    if (rafId === 0) {
+      alignGuideToActiveField();
+    }
+    return () => {
+      if (rafId !== 0 && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [
+    activeFieldId,
+    activeGuideKey,
+    alignGuideToActiveField,
+    demands.length,
+    enterpriseType,
+    guideExpanded,
+    receiptMeta,
+    step,
+    subforms.length,
+    wholeGuideTab,
+  ]);
+
   const renderCategoryRadioOptions = (
     domId: string,
     radioName: string,
@@ -1506,7 +1821,13 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     onSelect: (cat: MedicalCategory) => void,
     guideFocusMode?: WholeGuideTab,
   ) => (
-    <div id={domId} role="radiogroup" tabIndex={-1} className="itei-radio-stack">
+    <div
+      id={domId}
+      role="radiogroup"
+      tabIndex={-1}
+      data-guide-control="true"
+      className="itei-radio-stack"
+    >
       {options.map((cat) => {
         const checked = currentValue === cat;
         return (
@@ -1522,12 +1843,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
               value={cat}
               checked={checked}
               disabled={!isOpen}
-              onFocus={() => {
-                setActiveGuideKey('category');
-                if (guideFocusMode) {
-                  setWholeGuideTab(guideFocusMode);
-                }
-              }}
+              onFocus={() => activateGuideField('category', domId, guideFocusMode)}
+              onClick={() => activateGuideField('category', domId, guideFocusMode)}
               onChange={() => onSelect(cat)}
             />
             <span>{cat}</span>
@@ -1549,18 +1866,23 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       const errMsg = fieldErrors[errKey];
       const isSingleLine = def.key === 'techItem';
       const val = values[def.key];
+      const scopeAttr =
+        guideTabTarget ?? (enterpriseType === 'part' ? 'part' : 'primary');
+      const isActive = isFieldGuideActive(def.key, domId);
 
-      const handleFocus = () => {
-        setActiveGuideKey(def.key);
-        if (guideTabTarget) {
-          setWholeGuideTab(guideTabTarget);
-        }
-      };
+      const handleFocus = () =>
+        activateGuideField(def.key, domId, guideTabTarget);
 
       return (
         <div
           key={errKey}
-          className={`itei-field${errMsg ? ' itei-field--error' : ''}`}
+          data-guide-target={def.key}
+          data-guide-scope={scopeAttr}
+          data-guide-field-id={domId}
+          className={`itei-field${errMsg ? ' itei-field--error' : ''}${
+            isActive ? ' itei-field--guide-active' : ''
+          }`}
+          onClick={handleFocus}
         >
           <div className="itei-field__label-row">
             <label htmlFor={domId} className="itei-field__label">
@@ -1582,6 +1904,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           {isSingleLine ? (
             <input
               id={domId}
+              data-guide-control="true"
               type="text"
               value={val}
               placeholder={def.placeholder}
@@ -1592,6 +1915,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           ) : (
             <textarea
               id={domId}
+              data-guide-control="true"
               rows={4}
               value={val}
               placeholder={def.placeholder}
@@ -1625,6 +1949,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       const isRequired = !(def.optionalWhenNotEquipped && isNotEquipped);
       const optionalInlineSuffix =
         def.key === 'existingProblems' && isNotEquipped ? '（选填）' : '';
+      const isActive = isFieldGuideActive(def.key, domId);
+      const handleFocus = () => activateGuideField(def.key, domId);
 
       if (def.control === 'radio') {
         const radioOptions =
@@ -1636,7 +1962,13 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         return (
           <div
             key={errKey}
-            className={`itei-field${errMsg ? ' itei-field--error' : ''}`}
+            data-guide-target={def.key}
+            data-guide-scope="hospital"
+            data-guide-field-id={domId}
+            className={`itei-field${errMsg ? ' itei-field--error' : ''}${
+              isActive ? ' itei-field--guide-active' : ''
+            }`}
+            onClick={handleFocus}
           >
             <span className="itei-field__label">
               <span className="itei-field__req" aria-hidden="true">
@@ -1646,8 +1978,9 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
             </span>
             <div
               id={domId}
+              data-guide-control="true"
               tabIndex={-1}
-              onFocus={() => setActiveGuideKey(def.key)}
+              onFocus={handleFocus}
             >
               <Radio.Group
                 value={currentVal || undefined}
@@ -1682,7 +2015,13 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       return (
         <div
           key={errKey}
-          className={`itei-field${errMsg ? ' itei-field--error' : ''}`}
+          data-guide-target={def.key}
+          data-guide-scope="hospital"
+          data-guide-field-id={domId}
+          className={`itei-field${errMsg ? ' itei-field--error' : ''}${
+            isActive ? ' itei-field--guide-active' : ''
+          }`}
+          onClick={handleFocus}
         >
           <div className="itei-field__label-row">
             <label htmlFor={domId} className="itei-field__label">
@@ -1706,11 +2045,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           {def.control === 'text' ? (
             <input
               id={domId}
+              data-guide-control="true"
               type="text"
               value={strVal}
               placeholder={def.placeholder}
               disabled={!isOpen}
-              onFocus={() => setActiveGuideKey(def.key)}
+              onFocus={handleFocus}
               onChange={(e) =>
                 handleDemandFieldChange(
                   idx,
@@ -1723,11 +2063,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           ) : (
             <textarea
               id={domId}
+              data-guide-control="true"
               rows={def.key === 'futureRequirements' ? 4 : 3}
               value={strVal}
               placeholder={def.placeholder}
               disabled={!isOpen}
-              onFocus={() => setActiveGuideKey(def.key)}
+              onFocus={handleFocus}
               onChange={(e) =>
                 handleDemandFieldChange(
                   idx,
@@ -1748,9 +2089,26 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     });
   };
 
+  const renderGuideRowLabel = (label: string, isFocused: boolean) => (
+    <>
+      {isFocused ? (
+        <span className="itei-guide-active-badge">当前对应示例</span>
+      ) : null}
+      <span style={{ display: 'block' }}>{label}</span>
+    </>
+  );
+
   const renderGuideAside = () => {
+    const tableClassName = activeGuideKey
+      ? 'itei-guide-table itei-guide-table--has-active'
+      : 'itei-guide-table';
+
     return (
-      <aside className="itei-guide-aside" aria-label="填写参考示例">
+      <aside
+        ref={guideAsideRef}
+        className="itei-guide-aside"
+        aria-label="填写参考示例"
+      >
         <div className="itei-guide-aside__head">
           <h3 className="itei-guide-aside__title">填写参考示例</h3>
           <Button
@@ -1761,41 +2119,48 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         </div>
 
         {guideExpanded ? (
-          <div className="itei-guide-aside__body">
+          <div ref={guideBodyRef} className="itei-guide-aside__body">
             <p className="itei-guide-aside__caption">
               以下为格式示意，请结合实际数据填写。
             </p>
 
             {enterpriseType === 'hospital' ? (
-              <table className="itei-guide-table">
+              <table className={tableClassName}>
                 <tbody>
-                  {HOSPITAL_DEMAND_FIELD_DEFS.map((def) => (
-                    <tr
-                      key={def.key}
-                      data-guide-key={def.key}
-                      className={activeGuideKey === def.key ? 'is-focused' : undefined}
-                    >
-                      <th scope="row">{def.label}</th>
-                      <td>{FILL_GUIDE_EXAMPLES.hospital.demandExample[def.key]}</td>
-                    </tr>
-                  ))}
+                  {HOSPITAL_DEMAND_FIELD_DEFS.map((def) => {
+                    const isFocused = activeGuideKey === def.key;
+                    return (
+                      <tr
+                        key={def.key}
+                        data-guide-key={def.key}
+                        className={isFocused ? 'is-focused' : undefined}
+                      >
+                        <th scope="row">{renderGuideRowLabel(def.label, isFocused)}</th>
+                        <td>{FILL_GUIDE_EXAMPLES.hospital.demandExample[def.key]}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             ) : enterpriseType === 'part' ? (
-              <table className="itei-guide-table">
+              <table className={tableClassName}>
                 <tbody>
                   <tr
                     data-guide-key="productName"
                     className={activeGuideKey === 'productName' ? 'is-focused' : undefined}
                   >
-                    <th scope="row">产品名称</th>
+                    <th scope="row">
+                      {renderGuideRowLabel('产品名称', activeGuideKey === 'productName')}
+                    </th>
                     <td>{FILL_GUIDE_EXAMPLES.part.productNameExample}</td>
                   </tr>
                   <tr
                     data-guide-key="category"
                     className={activeGuideKey === 'category' ? 'is-focused' : undefined}
                   >
-                    <th scope="row">所属环节</th>
+                    <th scope="row">
+                      {renderGuideRowLabel('所属环节', activeGuideKey === 'category')}
+                    </th>
                     <td>{FILL_GUIDE_EXAMPLES.part.primaryExample.categoryLabel}</td>
                   </tr>
                   <tr
@@ -1804,24 +2169,44 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                       activeGuideKey === 'supportingMachine' ? 'is-focused' : undefined
                     }
                   >
-                    <th scope="row">配套整机</th>
+                    <th scope="row">
+                      {renderGuideRowLabel(
+                        '配套整机',
+                        activeGuideKey === 'supportingMachine',
+                      )}
+                    </th>
                     <td>{FILL_GUIDE_EXAMPLES.part.supportingMachineExample}</td>
                   </tr>
                   {TECHNICAL_FIELD_DEFS.map((def) => {
                     const sampleVal =
                       FILL_GUIDE_EXAMPLES.part.primaryExample.fields[def.key];
                     if (!sampleVal) return null;
+                    const isFocused = activeGuideKey === def.key;
                     return (
                       <tr
                         key={def.key}
                         data-guide-key={def.key}
-                        className={activeGuideKey === def.key ? 'is-focused' : undefined}
+                        className={isFocused ? 'is-focused' : undefined}
                       >
-                        <th scope="row">{def.label}</th>
+                        <th scope="row">{renderGuideRowLabel(def.label, isFocused)}</th>
                         <td>{sampleVal}</td>
                       </tr>
                     );
                   })}
+                  {FILL_GUIDE_EXAMPLES.part.evidenceZipExample ? (
+                    <tr
+                      data-guide-key="evidenceZip"
+                      className={activeGuideKey === 'evidenceZip' ? 'is-focused' : undefined}
+                    >
+                      <th scope="row">
+                        {renderGuideRowLabel(
+                          '证明材料压缩包（选填）',
+                          activeGuideKey === 'evidenceZip',
+                        )}
+                      </th>
+                      <td>{FILL_GUIDE_EXAMPLES.part.evidenceZipExample}</td>
+                    </tr>
+                  ) : null}
                 </tbody>
               </table>
             ) : (
@@ -1844,7 +2229,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                 </div>
 
                 {wholeGuideTab === 'primary' ? (
-                  <table className="itei-guide-table">
+                  <table className={tableClassName}>
                     <tbody>
                       <tr
                         data-guide-key="productName"
@@ -1852,7 +2237,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                           activeGuideKey === 'productName' ? 'is-focused' : undefined
                         }
                       >
-                        <th scope="row">产品名称</th>
+                        <th scope="row">
+                          {renderGuideRowLabel(
+                            '产品名称',
+                            activeGuideKey === 'productName',
+                          )}
+                        </th>
                         <td>{FILL_GUIDE_EXAMPLES.whole.productNameExample}</td>
                       </tr>
                       <tr
@@ -1861,30 +2251,52 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                           activeGuideKey === 'productType' ? 'is-focused' : undefined
                         }
                       >
-                        <th scope="row">产品类型</th>
+                        <th scope="row">
+                          {renderGuideRowLabel(
+                            '产品类型',
+                            activeGuideKey === 'productType',
+                          )}
+                        </th>
                         <td>{FILL_GUIDE_EXAMPLES.whole.productTypeExample}</td>
                       </tr>
                       {TECHNICAL_FIELD_DEFS.map((def) => {
                         const sampleVal =
                           FILL_GUIDE_EXAMPLES.whole.primaryExample.fields[def.key];
                         if (!sampleVal) return null;
+                        const isFocused = activeGuideKey === def.key;
                         return (
                           <tr
                             key={def.key}
                             data-guide-key={def.key}
-                            className={
-                              activeGuideKey === def.key ? 'is-focused' : undefined
-                            }
+                            className={isFocused ? 'is-focused' : undefined}
                           >
-                            <th scope="row">{def.label}</th>
+                            <th scope="row">
+                              {renderGuideRowLabel(def.label, isFocused)}
+                            </th>
                             <td>{sampleVal}</td>
                           </tr>
                         );
                       })}
+                      {FILL_GUIDE_EXAMPLES.whole.evidenceZipExample ? (
+                        <tr
+                          data-guide-key="evidenceZip"
+                          className={
+                            activeGuideKey === 'evidenceZip' ? 'is-focused' : undefined
+                          }
+                        >
+                          <th scope="row">
+                            {renderGuideRowLabel(
+                              '证明材料压缩包（选填）',
+                              activeGuideKey === 'evidenceZip',
+                            )}
+                          </th>
+                          <td>{FILL_GUIDE_EXAMPLES.whole.evidenceZipExample}</td>
+                        </tr>
+                      ) : null}
                     </tbody>
                   </table>
                 ) : (
-                  <table className="itei-guide-table">
+                  <table className={tableClassName}>
                     <tbody>
                       <tr
                         data-guide-key="category"
@@ -1892,7 +2304,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                           activeGuideKey === 'category' ? 'is-focused' : undefined
                         }
                       >
-                        <th scope="row">所属环节</th>
+                        <th scope="row">
+                          {renderGuideRowLabel(
+                            '所属环节',
+                            activeGuideKey === 'category',
+                          )}
+                        </th>
                         <td>
                           {FILL_GUIDE_EXAMPLES.whole.subformExamples?.[0]?.categoryLabel}
                         </td>
@@ -1903,24 +2320,42 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                             def.key
                           ];
                         if (!sampleVal) return null;
+                        const isFocused = activeGuideKey === def.key;
                         return (
                           <tr
                             key={def.key}
                             data-guide-key={def.key}
-                            className={
-                              activeGuideKey === def.key ? 'is-focused' : undefined
-                            }
+                            className={isFocused ? 'is-focused' : undefined}
                           >
-                            <th scope="row">{def.label}</th>
+                            <th scope="row">
+                              {renderGuideRowLabel(def.label, isFocused)}
+                            </th>
                             <td>{sampleVal}</td>
                           </tr>
                         );
                       })}
+                      {FILL_GUIDE_EXAMPLES.whole.evidenceZipExample ? (
+                        <tr
+                          data-guide-key="evidenceZip"
+                          className={
+                            activeGuideKey === 'evidenceZip' ? 'is-focused' : undefined
+                          }
+                        >
+                          <th scope="row">
+                            {renderGuideRowLabel(
+                              '证明材料压缩包（选填）',
+                              activeGuideKey === 'evidenceZip',
+                            )}
+                          </th>
+                          <td>{FILL_GUIDE_EXAMPLES.whole.evidenceZipExample}</td>
+                        </tr>
+                      ) : null}
                     </tbody>
                   </table>
                 )}
               </>
             )}
+            <div className="itei-guide-aside__scroll-spacer" aria-hidden="true" />
           </div>
         ) : null}
       </aside>
@@ -2408,6 +2843,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         </div>
       ) : step === 2 ? (
         <div
+          ref={workbenchRef}
           className={
             guideExpanded
               ? 'itei-fill-workbench itei-fill-workbench--expanded'
@@ -2524,9 +2960,23 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                   </div>
 
                   <div
+                    data-guide-target="productName"
+                    data-guide-scope={enterpriseType === 'part' ? 'part' : 'primary'}
+                    data-guide-field-id="field-productName"
                     className={`itei-field${
                       fieldErrors.productName ? ' itei-field--error' : ''
+                    }${
+                      isFieldGuideActive('productName', 'field-productName')
+                        ? ' itei-field--guide-active'
+                        : ''
                     }`}
+                    onClick={() =>
+                      activateGuideField(
+                        'productName',
+                        'field-productName',
+                        enterpriseType === 'whole' ? 'primary' : undefined,
+                      )
+                    }
                   >
                     <div className="itei-field__label-row">
                       <label
@@ -2542,6 +2992,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                     </div>
                     <input
                       id="field-productName"
+                      data-guide-control="true"
                       type="text"
                       value={productName}
                       placeholder={
@@ -2550,12 +3001,13 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                           : '例：血管造影X射线机'
                       }
                       disabled={!isOpen}
-                      onFocus={() => {
-                        setActiveGuideKey('productName');
-                        if (enterpriseType === 'whole') {
-                          setWholeGuideTab('primary');
-                        }
-                      }}
+                      onFocus={() =>
+                        activateGuideField(
+                          'productName',
+                          'field-productName',
+                          enterpriseType === 'whole' ? 'primary' : undefined,
+                        )
+                      }
                       onChange={(e) => {
                         setProductName(e.target.value);
                         clearSingleFieldError('productName');
@@ -2572,9 +3024,19 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                   {enterpriseType === 'whole' ? (
                     <>
                       <div
+                        data-guide-target="productType"
+                        data-guide-scope="primary"
+                        data-guide-field-id="field-productType"
                         className={`itei-field${
                           fieldErrors.productType ? ' itei-field--error' : ''
+                        }${
+                          isFieldGuideActive('productType', 'field-productType')
+                            ? ' itei-field--guide-active'
+                            : ''
                         }`}
+                        onClick={() =>
+                          activateGuideField('productType', 'field-productType', 'primary')
+                        }
                       >
                         <span className="itei-field__label">
                           <span className="itei-field__req" aria-hidden="true">
@@ -2584,11 +3046,11 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                         </span>
                         <div
                           id="field-productType"
+                          data-guide-control="true"
                           tabIndex={-1}
-                          onFocus={() => {
-                            setActiveGuideKey('productType');
-                            setWholeGuideTab('primary');
-                          }}
+                          onFocus={() =>
+                            activateGuideField('productType', 'field-productType', 'primary')
+                          }
                         >
                           <Radio.Group
                             value={productType || undefined}
@@ -2623,9 +3085,17 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                   ) : (
                     <>
                       <div
+                        data-guide-target="category"
+                        data-guide-scope="part"
+                        data-guide-field-id="field-category"
                         className={`itei-field${
                           fieldErrors.category ? ' itei-field--error' : ''
+                        }${
+                          isFieldGuideActive('category', 'field-category')
+                            ? ' itei-field--guide-active'
+                            : ''
                         }`}
+                        onClick={() => activateGuideField('category', 'field-category')}
                       >
                         <span className="itei-field__label">
                           <span className="itei-field__req" aria-hidden="true">
@@ -2652,9 +3122,25 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                       </div>
 
                       <div
+                        data-guide-target="supportingMachine"
+                        data-guide-scope="part"
+                        data-guide-field-id="field-supportingMachine"
                         className={`itei-field${
                           fieldErrors.supportingMachine ? ' itei-field--error' : ''
+                        }${
+                          isFieldGuideActive(
+                            'supportingMachine',
+                            'field-supportingMachine',
+                          )
+                            ? ' itei-field--guide-active'
+                            : ''
                         }`}
+                        onClick={() =>
+                          activateGuideField(
+                            'supportingMachine',
+                            'field-supportingMachine',
+                          )
+                        }
                       >
                         <div className="itei-field__label-row">
                           <label
@@ -2673,11 +3159,17 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                         </div>
                         <textarea
                           id="field-supportingMachine"
+                          data-guide-control="true"
                           rows={2}
                           value={supportingMachine}
                           placeholder="例：双C形臂血管造影X射线机、超高端256排螺旋CT（可填写整机名称、型号或整机企业）"
                           disabled={!isOpen}
-                          onFocus={() => setActiveGuideKey('supportingMachine')}
+                          onFocus={() =>
+                            activateGuideField(
+                              'supportingMachine',
+                              'field-supportingMachine',
+                            )
+                          }
                           onChange={(e) => {
                             setSupportingMachine(e.target.value);
                             clearSingleFieldError('supportingMachine');
@@ -2748,9 +3240,19 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                               {!sub.collapsed ? (
                                 <div className="itei-subform-card__body">
                                   <div
+                                    data-guide-target="category"
+                                    data-guide-scope="subform"
+                                    data-guide-field-id={catDomId}
                                     className={`itei-field${
                                       catErr ? ' itei-field--error' : ''
+                                    }${
+                                      isFieldGuideActive('category', catDomId)
+                                        ? ' itei-field--guide-active'
+                                        : ''
                                     }`}
+                                    onClick={() =>
+                                      activateGuideField('category', catDomId, 'subform')
+                                    }
                                   >
                                     <span className="itei-field__label">
                                       <span
@@ -2821,23 +3323,34 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                   <div
                     id="field-files"
                     tabIndex={-1}
+                    data-guide-target="evidenceZip"
+                    data-guide-scope={enterpriseType === 'part' ? 'part' : 'primary'}
+                    data-guide-field-id="field-files"
                     className={`itei-field${
                       fieldErrors.files ? ' itei-field--error' : ''
+                    }${
+                      isFieldGuideActive('evidenceZip', 'field-files')
+                        ? ' itei-field--guide-active'
+                        : ''
                     }`}
+                    onFocus={() => activateGuideField('evidenceZip', 'field-files')}
+                    onClick={() => activateGuideField('evidenceZip', 'field-files')}
                   >
                     <span className="itei-field__label">
                       证明材料压缩包
                       <span className="itei-field__label-suffix">（选填）</span>
                     </span>
-                    <ZipFileUpload
-                      slug={resolvedSlug}
-                      fieldId={EVIDENCE_ZIP_FIELD_ID}
-                      disabled={!isOpen}
-                      quotaCanUpload={quotaCanUpload}
-                      generationKey={uploadGenerationKey}
-                      item={zipItem}
-                      onChange={handleZipChange}
-                    />
+                    <div data-guide-control="true">
+                      <ZipFileUpload
+                        slug={resolvedSlug}
+                        fieldId={EVIDENCE_ZIP_FIELD_ID}
+                        disabled={!isOpen}
+                        quotaCanUpload={quotaCanUpload}
+                        generationKey={uploadGenerationKey}
+                        item={zipItem}
+                        onChange={handleZipChange}
+                      />
+                    </div>
                     {fieldErrors.files ? (
                       <p role="alert" className="itei-field__error">
                         {fieldErrors.files}

@@ -315,6 +315,7 @@ export interface FillGuideBranchSpec {
   productNameExample: string;
   productTypeExample?: string;
   supportingMachineExample?: string;
+  evidenceZipExample?: string;
   primaryExample: FillGuideExampleBlock;
   subformExamples?: FillGuideExampleBlock[];
 }
@@ -346,6 +347,8 @@ export const FILL_GUIDE_EXAMPLES: {
       '新产品包括国内短板明显、亟需自主攻关的产品，以及前沿创新性产品或颠覆性产品。',
     productNameExample: '血管造影X射线机',
     productTypeExample: '短板产品（或创新产品）',
+    evidenceZipExample:
+      '可将整机及配套部件的备案截图、检测报告、彩页等打包为 1 个 .zip 文件（最大 50 MB）选填上传',
     primaryExample: {
       title: '整机主产品示例',
       categoryLabel: '整机',
@@ -372,7 +375,8 @@ export const FILL_GUIDE_EXAMPLES: {
             '奕瑞科技Pluto 0909X\n有效采集面积≥300mm×400mm；\n最大帧速率≥60fps；\n像素尺寸≤ 150 μm',
           goal2030: '有效采集面积XXX\n最大帧速率XXX\n像素尺寸XXX',
           goal2035: '有效采集面积XXX\n最大帧速率XXX\n像素尺寸XXX',
-          evidence: '',
+          evidence:
+            '选填公开备案链接、产品注册证/检测报告编号或随下方压缩包一并提交证明截图',
         },
       },
       {
@@ -387,7 +391,8 @@ export const FILL_GUIDE_EXAMPLES: {
             '模拟通道数量XXX\n功耗XXX\n模数转换位数XXX\n积分非线性XXX\n噪声水平XXX\n扫描时间XXX',
           goal2035:
             '模拟通道数量XXX\n功耗XXX\n模数转换位数XXX\n积分非线性XXX\n噪声水平XXX\n扫描时间XXX',
-          evidence: '',
+          evidence:
+            '选填芯片数据手册公开链接、第三方检测报告编号或随下方压缩包一并提交证明截图',
         },
       },
     ],
@@ -399,6 +404,8 @@ export const FILL_GUIDE_EXAMPLES: {
       '新产品包括国内短板明显、亟需自主攻关的产品，以及前沿创新性产品或颠覆性产品。',
     productNameExample: 'DSA数字平板探测器',
     supportingMachineExample: '双C形臂血管造影X射线机（DSA）',
+    evidenceZipExample:
+      '可将产品备案截图、第三方检测报告、彩页等打包为 1 个 .zip 文件（最大 50 MB）选填上传',
     primaryExample: {
       title: '独立部件/材料/元器件示例',
       categoryLabel: '关键零部件',

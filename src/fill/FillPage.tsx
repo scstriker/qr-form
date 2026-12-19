@@ -2,6 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Modal, Radio } from 'antd';
 import type {
   EnterpriseType,
+  HospitalDemandFieldKey,
+  HospitalDemandItem,
+  HospitalEquipmentOrigin,
+  HospitalTrialWillingness,
   MedicalCategory,
   ProductType,
   PublicFormStatusResponse,
@@ -11,20 +15,28 @@ import type {
   TechnicalFields,
 } from '../../shared/schema-types';
 import {
-  ENTERPRISE_TYPE_OPTIONS,
   EVIDENCE_ZIP_FIELD_ID,
   FILL_GUIDE_EXAMPLES,
   FORM_TEMPLATE,
+  HOSPITAL_DEMAND_FIELD_DEFS,
+  HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS,
+  HOSPITAL_TRIAL_WILLINGNESS_OPTIONS,
+  MAX_HOSPITAL_DEMANDS_COUNT,
   MAX_SUBFORMS_COUNT,
   MAX_SUBMIT_PAYLOAD_BYTES,
   PART_CATEGORIES,
   PRODUCT_TYPE_OPTIONS,
+  RESPONDENT_CHANNEL_OPTIONS,
   TECHNICAL_FIELD_DEFS,
   WHOLE_SUBFORM_CATEGORIES,
 } from '../../shared/template';
 import {
   MAX_CONTACT_NAME_LENGTH,
   MAX_ENTERPRISE_NAME_LENGTH,
+  MAX_HOSPITAL_DEPARTMENT_LENGTH,
+  MAX_HOSPITAL_EXPERT_NAME_LENGTH,
+  MAX_HOSPITAL_NAME_LENGTH,
+  MAX_HOSPITAL_TITLE_LENGTH,
   MAX_PRODUCT_NAME_LENGTH,
   MAX_SUPPORTING_MACHINE_LENGTH,
   validateStep1Registration,
@@ -51,18 +63,44 @@ interface UiWholeSubform {
   fields: TechnicalFields;
 }
 
-const STEP_ITEMS: readonly { step: FillStep; label: string }[] = [
-  { step: 1, label: '填报信息' },
-  { step: 2, label: '产品信息' },
-  { step: 3, label: '核对提交' },
-] as const;
+interface UiHospitalDemand {
+  uiId: string;
+  collapsed: boolean;
+  equipmentName: string;
+  targetDisease: string;
+  currentOrigin: HospitalEquipmentOrigin | '';
+  brandAndYear: string;
+  existingProblems: string;
+  futureRequirements: string;
+  willingToTrial: HospitalTrialWillingness | '';
+}
 
 const STEP1_ERROR_KEYS: ReadonlySet<string> = new Set([
   'enterpriseType',
   'enterprise',
   'contactName',
+  'hospitalName',
+  'department',
+  'expertName',
+  'title',
   'phone',
 ]);
+
+function readUrlPresetSide(): EnterpriseType | '' {
+  if (typeof window === 'undefined' || !window.location?.search) {
+    return '';
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get('side') ?? params.get('type') ?? '').trim();
+    if (raw === 'whole' || raw === 'part' || raw === 'hospital') {
+      return raw;
+    }
+  } catch {
+    // Ignore malformed query string
+  }
+  return '';
+}
 
 function createEmptyTechnicalFields(): TechnicalFields {
   return {
@@ -76,12 +114,38 @@ function createEmptyTechnicalFields(): TechnicalFields {
   };
 }
 
+function createEmptyHospitalDemand(uiId: string): UiHospitalDemand {
+  return {
+    uiId,
+    collapsed: false,
+    equipmentName: '',
+    targetDisease: '',
+    currentOrigin: '',
+    brandAndYear: '',
+    existingProblems: '',
+    futureRequirements: '',
+    willingToTrial: '',
+  };
+}
+
 function hasAnyTechnicalFieldContent(fields: TechnicalFields): boolean {
   return TECHNICAL_FIELD_DEFS.some((def) => fields[def.key].trim().length > 0);
 }
 
 function isSubformNonEmpty(sub: UiWholeSubform): boolean {
   return sub.category !== '' || hasAnyTechnicalFieldContent(sub.fields);
+}
+
+function isHospitalDemandNonEmpty(item: UiHospitalDemand): boolean {
+  return (
+    item.equipmentName.trim().length > 0 ||
+    item.targetDisease.trim().length > 0 ||
+    item.currentOrigin !== '' ||
+    item.brandAndYear.trim().length > 0 ||
+    item.existingProblems.trim().length > 0 ||
+    item.futureRequirements.trim().length > 0 ||
+    item.willingToTrial !== ''
+  );
 }
 
 function formatSubformCardTitle(sub: UiWholeSubform): string {
@@ -94,6 +158,27 @@ function formatSubformCardTitle(sub: UiWholeSubform): string {
     return cat;
   }
   return '待填写配套部件';
+}
+
+function formatHospitalDemandCardTitle(item: UiHospitalDemand, idx: number): string {
+  const eq = item.equipmentName.trim();
+  if (eq) {
+    return `攻关装备 ${idx + 1} · ${eq}`;
+  }
+  return `攻关装备 ${idx + 1}`;
+}
+
+function resolveRespondentTypeLabel(type: EnterpriseType | ''): string {
+  if (type === 'whole') return '整机企业';
+  if (type === 'part') return '零部件企业';
+  if (type === 'hospital') return '医疗机构';
+  return '—';
+}
+
+function resolveHeaderTitle(type: EnterpriseType | ''): string {
+  if (type === 'hospital') return '高端医疗装备需求调研';
+  if (type === 'whole' || type === 'part') return '高端医疗装备产品征集';
+  return '高端医疗装备征集与需求调研';
 }
 
 function formatZipBytes(sizeBytes: number): string {
@@ -176,10 +261,36 @@ function scrollAndFocusField(errorKey: string): void {
   }, 0);
 }
 
+function buildOrderedStep1Keys(branch: EnterpriseType | ''): string[] {
+  if (branch === 'hospital') {
+    return [
+      'enterpriseType',
+      'hospitalName',
+      'department',
+      'expertName',
+      'title',
+      'phone',
+    ];
+  }
+  return ['enterpriseType', 'enterprise', 'contactName', 'phone'];
+}
+
 function buildOrderedStep2Keys(
   branch: EnterpriseType | '',
   subformCount: number,
+  demandCount: number,
 ): string[] {
+  if (branch === 'hospital') {
+    const keys: string[] = ['demands'];
+    for (let i = 0; i < demandCount; i += 1) {
+      keys.push(`demands.${i}`);
+      for (const def of HOSPITAL_DEMAND_FIELD_DEFS) {
+        keys.push(`demands.${i}.${def.key}`);
+      }
+    }
+    return keys;
+  }
+
   const keys: string[] = ['productName'];
   if (branch === 'whole') {
     keys.push('productType', 'whole');
@@ -215,6 +326,13 @@ function resolveFirstErrorKey(
   return Object.keys(errors)[0];
 }
 
+const ENTERPRISE_CHANNELS = RESPONDENT_CHANNEL_OPTIONS.filter(
+  (c) => c.track === 'enterprise',
+);
+const HOSPITAL_CHANNELS = RESPONDENT_CHANNEL_OPTIONS.filter(
+  (c) => c.track === 'hospital',
+);
+
 export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   const effectiveSlug = useMemo(() => {
     const trimmed = typeof slug === 'string' ? slug.trim() : '';
@@ -229,13 +347,17 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   const [step, setStep] = useState<FillStep>(1);
   const [uploadGenerationKey, setUploadGenerationKey] = useState<number>(0);
 
-  // Step 1 in-memory fields
+  // Step 1 in-memory fields (Enterprise vs Hospital)
   const [enterpriseType, setEnterpriseType] = useState<EnterpriseType | ''>('');
   const [enterprise, setEnterprise] = useState<string>('');
   const [contactName, setContactName] = useState<string>('');
+  const [hospitalName, setHospitalName] = useState<string>('');
+  const [department, setDepartment] = useState<string>('');
+  const [expertName, setExpertName] = useState<string>('');
+  const [title, setTitle] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
 
-  // Step 2 shared & branch-specific in-memory fields
+  // Step 2 Enterprise product fields
   const [productName, setProductName] = useState<string>('');
   const [productType, setProductType] = useState<ProductType | ''>('');
   const [wholeFields, setWholeFields] = useState<TechnicalFields>(
@@ -251,6 +373,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
 
   const [zipItem, setZipItem] = useState<ZipUploadItemState | null>(null);
 
+  // Step 2 Hospital clinical demand items (1..20)
+  const demandUidSeqRef = useRef<number>(1);
+  const [demands, setDemands] = useState<UiHospitalDemand[]>(() => [
+    createEmptyHospitalDemand('demand-1'),
+  ]);
+
   // Feedback, dialogs, and receipt state
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -261,6 +389,9 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   const [pendingTypeSwitch, setPendingTypeSwitch] =
     useState<EnterpriseType | null>(null);
   const [pendingDeleteSubformId, setPendingDeleteSubformId] = useState<
+    string | null
+  >(null);
+  const [pendingDeleteDemandId, setPendingDeleteDemandId] = useState<
     string | null
   >(null);
 
@@ -291,10 +422,20 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     setGlobalError(null);
   }, []);
 
+  const makeInitialDemandList = useCallback((): UiHospitalDemand[] => {
+    demandUidSeqRef.current += 1;
+    return [createEmptyHospitalDemand(`demand-${demandUidSeqRef.current}`)];
+  }, []);
+
   const resetAllFormInputs = useCallback(() => {
-    setEnterpriseType('');
+    const presetSide = readUrlPresetSide();
+    setEnterpriseType(presetSide);
     setEnterprise('');
     setContactName('');
+    setHospitalName('');
+    setDepartment('');
+    setExpertName('');
+    setTitle('');
     setPhone('');
     setProductName('');
     setProductType('');
@@ -304,15 +445,17 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     setSupportingMachine('');
     setPartFields(createEmptyTechnicalFields());
     setZipItem(null);
+    setDemands(makeInitialDemandList());
     setFieldErrors({});
     setGlobalError(null);
     setIsSubmitting(false);
     setGuideModalOpen(false);
     setPendingTypeSwitch(null);
     setPendingDeleteSubformId(null);
+    setPendingDeleteDemandId(null);
     setUploadGenerationKey((prev) => prev + 1);
     rotateIdempotencyKey();
-  }, [rotateIdempotencyKey]);
+  }, [makeInitialDemandList, rotateIdempotencyKey]);
 
   const resetAllToBlank = useCallback(() => {
     purgeLegacyFillCaches();
@@ -393,44 +536,135 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     [partCategory, partFields, supportingMachine],
   );
 
+  const hasAnyEnterpriseContent = useMemo(
+    () =>
+      enterprise.trim().length > 0 ||
+      contactName.trim().length > 0 ||
+      phone.trim().length > 0 ||
+      productName.trim().length > 0 ||
+      hasWholeExclusiveContent ||
+      hasPartExclusiveContent ||
+      zipItem !== null,
+    [
+      contactName,
+      enterprise,
+      hasPartExclusiveContent,
+      hasWholeExclusiveContent,
+      phone,
+      productName,
+      zipItem,
+    ],
+  );
+
+  const hasAnyHospitalContent = useMemo(
+    () =>
+      hospitalName.trim().length > 0 ||
+      department.trim().length > 0 ||
+      expertName.trim().length > 0 ||
+      title.trim().length > 0 ||
+      phone.trim().length > 0 ||
+      demands.some(isHospitalDemandNonEmpty) ||
+      demands.length > 1,
+    [demands, department, expertName, hospitalName, phone, title],
+  );
+
   const applyEnterpriseTypeSwitch = useCallback(
     (nextType: EnterpriseType) => {
-      if (nextType === 'part') {
-        setProductType('');
-        setWholeFields(createEmptyTechnicalFields());
-        setSubforms([]);
+      const switchingTrack =
+        (enterpriseType === 'hospital' && nextType !== 'hospital') ||
+        (enterpriseType !== '' &&
+          enterpriseType !== 'hospital' &&
+          nextType === 'hospital');
+
+      if (switchingTrack) {
+        if (nextType === 'hospital') {
+          setEnterprise('');
+          setContactName('');
+          setPhone('');
+          setProductName('');
+          setProductType('');
+          setWholeFields(createEmptyTechnicalFields());
+          setSubforms([]);
+          setPartCategory('');
+          setSupportingMachine('');
+          setPartFields(createEmptyTechnicalFields());
+          setZipItem(null);
+          setUploadGenerationKey((prev) => prev + 1);
+          setDemands(makeInitialDemandList());
+        } else {
+          setHospitalName('');
+          setDepartment('');
+          setExpertName('');
+          setTitle('');
+          setPhone('');
+          setDemands(makeInitialDemandList());
+        }
+        setFieldErrors({});
       } else {
-        setPartCategory('');
-        setSupportingMachine('');
-        setPartFields(createEmptyTechnicalFields());
+        if (nextType === 'part') {
+          setProductType('');
+          setWholeFields(createEmptyTechnicalFields());
+          setSubforms([]);
+        } else if (nextType === 'whole') {
+          setPartCategory('');
+          setSupportingMachine('');
+          setPartFields(createEmptyTechnicalFields());
+        }
+        setFieldErrors((prev) => {
+          const next: Record<string, string> = {};
+          for (const [k, v] of Object.entries(prev)) {
+            if (STEP1_ERROR_KEYS.has(k) && k !== 'enterpriseType') {
+              next[k] = v;
+            }
+          }
+          return next;
+        });
       }
 
       setEnterpriseType(nextType);
       setPendingTypeSwitch(null);
-      setFieldErrors((prev) => {
-        const next: Record<string, string> = {};
-        for (const [k, v] of Object.entries(prev)) {
-          if (STEP1_ERROR_KEYS.has(k) && k !== 'enterpriseType') {
-            next[k] = v;
-          }
-        }
-        return next;
-      });
       setGlobalError(null);
       rotateIdempotencyKey();
     },
-    [rotateIdempotencyKey],
+    [enterpriseType, makeInitialDemandList, rotateIdempotencyKey],
   );
 
   const handleEnterpriseTypeSelect = useCallback(
     (nextType: EnterpriseType) => {
       if (nextType === enterpriseType) return;
 
-      if (enterpriseType === 'whole' && nextType === 'part' && hasWholeExclusiveContent) {
+      // Cross-track switch (Enterprise <-> Hospital)
+      if (
+        (enterpriseType === 'whole' || enterpriseType === 'part') &&
+        nextType === 'hospital' &&
+        hasAnyEnterpriseContent
+      ) {
+        setPendingTypeSwitch('hospital');
+        return;
+      }
+      if (
+        enterpriseType === 'hospital' &&
+        (nextType === 'whole' || nextType === 'part') &&
+        hasAnyHospitalContent
+      ) {
+        setPendingTypeSwitch(nextType);
+        return;
+      }
+
+      // Intra-enterprise switch (Whole <-> Part)
+      if (
+        enterpriseType === 'whole' &&
+        nextType === 'part' &&
+        hasWholeExclusiveContent
+      ) {
         setPendingTypeSwitch('part');
         return;
       }
-      if (enterpriseType === 'part' && nextType === 'whole' && hasPartExclusiveContent) {
+      if (
+        enterpriseType === 'part' &&
+        nextType === 'whole' &&
+        hasPartExclusiveContent
+      ) {
         setPendingTypeSwitch('whole');
         return;
       }
@@ -440,6 +674,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     [
       applyEnterpriseTypeSwitch,
       enterpriseType,
+      hasAnyEnterpriseContent,
+      hasAnyHospitalContent,
       hasPartExclusiveContent,
       hasWholeExclusiveContent,
     ],
@@ -447,42 +683,67 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
 
   const handlePhoneInput = useCallback(
     (rawValue: string) => {
-      const digitsOnly = rawValue.replace(/\D+/g, '').slice(0, 11);
-      setPhone(digitsOnly);
+      const cleaned =
+        enterpriseType === 'hospital'
+          ? rawValue.replace(/[^\d-]+/g, '').slice(0, 24)
+          : rawValue.replace(/\D+/g, '').slice(0, 11);
+      setPhone(cleaned);
       clearSingleFieldError('phone');
       rotateIdempotencyKey();
     },
-    [clearSingleFieldError, rotateIdempotencyKey],
+    [clearSingleFieldError, enterpriseType, rotateIdempotencyKey],
   );
 
   const handleStep1Next = useCallback(() => {
-    const check = validateStep1Registration({
-      enterpriseType: enterpriseType || undefined,
-      enterprise,
-      contactName,
-      phone,
-    });
+    const step1Payload =
+      enterpriseType === 'hospital'
+        ? {
+            enterpriseType: 'hospital',
+            hospitalName,
+            department,
+            expertName,
+            title,
+            phone,
+          }
+        : {
+            enterpriseType: enterpriseType || undefined,
+            enterprise,
+            contactName,
+            phone,
+          };
+
+    const check = validateStep1Registration(step1Payload);
 
     if (!check.success) {
       setFieldErrors((prev) => ({
         ...prev,
         ...check.fieldErrors,
       }));
-      const firstKey = resolveFirstErrorKey(check.fieldErrors, [
-        'enterpriseType',
-        'enterprise',
-        'contactName',
-        'phone',
-      ]);
+      const firstKey = resolveFirstErrorKey(
+        check.fieldErrors,
+        buildOrderedStep1Keys(enterpriseType),
+      );
       if (firstKey) {
         scrollAndFocusField(firstKey);
       }
       return;
     }
 
-    setEnterprise(check.data.enterprise);
-    setContactName(check.data.contactName);
-    setPhone(check.data.phone);
+    if (check.data.enterpriseType === 'hospital') {
+      setHospitalName(check.data.hospitalName);
+      setDepartment(check.data.department);
+      setExpertName(check.data.expertName);
+      setTitle(check.data.title);
+      setPhone(check.data.phone);
+      if (demands.length === 0) {
+        setDemands(makeInitialDemandList());
+      }
+    } else {
+      setEnterprise(check.data.enterprise);
+      setContactName(check.data.contactName);
+      setPhone(check.data.phone);
+    }
+
     setFieldErrors((prev) => {
       const next = { ...prev };
       for (const k of STEP1_ERROR_KEYS) {
@@ -495,7 +756,18 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [contactName, enterprise, enterpriseType, phone]);
+  }, [
+    contactName,
+    demands.length,
+    department,
+    enterprise,
+    enterpriseType,
+    expertName,
+    hospitalName,
+    makeInitialDemandList,
+    phone,
+    title,
+  ]);
 
   const handleWholeTechFieldChange = useCallback(
     (key: TechnicalFieldKey, value: string) => {
@@ -599,6 +871,83 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     [executeRemoveSubform],
   );
 
+  // Hospital clinical demand item handlers
+  const handleAddDemand = useCallback(() => {
+    if (demands.length >= MAX_HOSPITAL_DEMANDS_COUNT) return;
+    demandUidSeqRef.current += 1;
+    const newItem = createEmptyHospitalDemand(`demand-${demandUidSeqRef.current}`);
+    setDemands((prev) => [...prev, newItem]);
+    clearSingleFieldError('demands');
+    rotateIdempotencyKey();
+  }, [clearSingleFieldError, demands.length, rotateIdempotencyKey]);
+
+  const handleToggleDemandCollapse = useCallback((uiId: string) => {
+    setDemands((prev) =>
+      prev.map((item) =>
+        item.uiId === uiId ? { ...item, collapsed: !item.collapsed } : item,
+      ),
+    );
+  }, []);
+
+  const handleDemandFieldChange = useCallback(
+    (
+      index: number,
+      uiId: string,
+      key: HospitalDemandFieldKey,
+      nextValue: string,
+    ) => {
+      setDemands((prev) =>
+        prev.map((item) => {
+          if (item.uiId !== uiId) return item;
+          return {
+            ...item,
+            [key]: nextValue,
+          };
+        }),
+      );
+      clearSingleFieldError(`demands.${index}.${key}`);
+      if (key === 'currentOrigin' && nextValue === '暂未配置') {
+        clearSingleFieldError(`demands.${index}.brandAndYear`);
+        clearSingleFieldError(`demands.${index}.existingProblems`);
+      }
+      rotateIdempotencyKey();
+    },
+    [clearSingleFieldError, rotateIdempotencyKey],
+  );
+
+  const executeRemoveDemand = useCallback(
+    (uiId: string) => {
+      setDemands((prev) => {
+        const filtered = prev.filter((item) => item.uiId !== uiId);
+        return filtered.length > 0 ? filtered : makeInitialDemandList();
+      });
+      setFieldErrors((prev) => {
+        const next: Record<string, string> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!k.startsWith('demands.')) {
+            next[k] = v;
+          }
+        }
+        return next;
+      });
+      setPendingDeleteDemandId(null);
+      rotateIdempotencyKey();
+    },
+    [makeInitialDemandList, rotateIdempotencyKey],
+  );
+
+  const handleRequestDeleteDemand = useCallback(
+    (item: UiHospitalDemand) => {
+      if (demands.length <= 1) return;
+      if (isHospitalDemandNonEmpty(item)) {
+        setPendingDeleteDemandId(item.uiId);
+        return;
+      }
+      executeRemoveDemand(item.uiId);
+    },
+    [demands.length, executeRemoveDemand],
+  );
+
   const handleZipChange = useCallback(
     (nextItem: ZipUploadItemState | null) => {
       setZipItem((prev) => {
@@ -617,6 +966,29 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   );
 
   const buildCandidatePayload = useCallback((): SubmitPayload => {
+    if (enterpriseType === 'hospital') {
+      return {
+        answers: {
+          enterpriseType: 'hospital',
+          hospitalName,
+          department,
+          expertName,
+          title,
+          phone,
+          demands: demands.map((item) => ({
+            equipmentName: item.equipmentName,
+            targetDisease: item.targetDisease,
+            currentOrigin: item.currentOrigin,
+            brandAndYear: item.brandAndYear,
+            existingProblems: item.existingProblems,
+            futureRequirements: item.futureRequirements,
+            willingToTrial: item.willingToTrial,
+          })),
+        },
+        files: [],
+      };
+    }
+
     const files =
       zipItem && zipItem.status === 'done' && zipItem.fileId
         ? [{ fileId: zipItem.fileId, fieldId: EVIDENCE_ZIP_FIELD_ID }]
@@ -632,7 +1004,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           productName,
           productType,
           whole: { ...wholeFields },
-          // Strictly strip internal React uiId & collapsed flags
           subforms: subforms.map((sub) => ({
             category: sub.category,
             ...sub.fields,
@@ -657,8 +1028,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     };
   }, [
     contactName,
+    demands,
+    department,
     enterprise,
     enterpriseType,
+    expertName,
+    hospitalName,
     partCategory,
     partFields,
     phone,
@@ -666,6 +1041,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     productType,
     subforms,
     supportingMachine,
+    title,
     wholeFields,
     zipItem,
   ]);
@@ -675,10 +1051,15 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       setFieldErrors(errorsMap);
 
       const errorSubformIndices = new Set<number>();
+      const errorDemandIndices = new Set<number>();
       for (const key of Object.keys(errorsMap)) {
-        const match = /^subforms\.(\d+)(?:\.|$)/.exec(key);
-        if (match && match[1] !== undefined) {
-          errorSubformIndices.add(Number(match[1]));
+        const subMatch = /^subforms\.(\d+)(?:\.|$)/.exec(key);
+        if (subMatch && subMatch[1] !== undefined) {
+          errorSubformIndices.add(Number(subMatch[1]));
+        }
+        const demandMatch = /^demands\.(\d+)(?:\.|$)/.exec(key);
+        if (demandMatch && demandMatch[1] !== undefined) {
+          errorDemandIndices.add(Number(demandMatch[1]));
         }
       }
 
@@ -692,48 +1073,66 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         );
       }
 
-      const step1First = resolveFirstErrorKey(errorsMap, [
-        'enterpriseType',
-        'enterprise',
-        'contactName',
-        'phone',
-      ]);
-      if (step1First && Object.prototype.hasOwnProperty.call(errorsMap, step1First) && STEP1_ERROR_KEYS.has(step1First)) {
+      if (errorDemandIndices.size > 0) {
+        setDemands((prev) =>
+          prev.map((item, idx) =>
+            errorDemandIndices.has(idx) && item.collapsed
+              ? { ...item, collapsed: false }
+              : item,
+          ),
+        );
+      }
+
+      const step1First = resolveFirstErrorKey(
+        errorsMap,
+        buildOrderedStep1Keys(enterpriseType),
+      );
+      if (
+        step1First &&
+        Object.prototype.hasOwnProperty.call(errorsMap, step1First) &&
+        STEP1_ERROR_KEYS.has(step1First)
+      ) {
         setStep(1);
         scrollAndFocusField(step1First);
         return;
       }
 
       setStep(2);
-      const step2Ordered = buildOrderedStep2Keys(enterpriseType, subforms.length);
+      const step2Ordered = buildOrderedStep2Keys(
+        enterpriseType,
+        subforms.length,
+        demands.length,
+      );
       const firstKey = resolveFirstErrorKey(errorsMap, step2Ordered);
       if (firstKey) {
         scrollAndFocusField(firstKey);
       }
     },
-    [enterpriseType, subforms.length],
+    [demands.length, enterpriseType, subforms.length],
   );
 
   const handleProceedToReview = useCallback(() => {
-    if (
-      zipItem &&
-      (zipItem.status === 'validating' ||
-        zipItem.status === 'uploading' ||
-        zipItem.status === 'verifying')
-    ) {
-      const msg =
-        '错误：证明材料压缩包正在上传或等待服务端确认，请稍候或移除附件后再继续';
-      setFieldErrors((prev) => ({ ...prev, files: msg }));
-      scrollAndFocusField('files');
-      return;
-    }
+    if (enterpriseType !== 'hospital') {
+      if (
+        zipItem &&
+        (zipItem.status === 'validating' ||
+          zipItem.status === 'uploading' ||
+          zipItem.status === 'verifying')
+      ) {
+        const msg =
+          '错误：证明材料压缩包正在上传或等待服务端确认，请稍候或移除附件后再继续';
+        setFieldErrors((prev) => ({ ...prev, files: msg }));
+        scrollAndFocusField('files');
+        return;
+      }
 
-    if (zipItem && zipItem.status === 'error') {
-      const msg =
-        '错误：当前所选压缩包未上传成功，请更换有效 ZIP 或点击“移除”放弃附件后继续';
-      setFieldErrors((prev) => ({ ...prev, files: msg }));
-      scrollAndFocusField('files');
-      return;
+      if (zipItem && zipItem.status === 'error') {
+        const msg =
+          '错误：当前所选压缩包未上传成功，请更换有效 ZIP 或点击“移除”放弃附件后继续';
+        setFieldErrors((prev) => ({ ...prev, files: msg }));
+        scrollAndFocusField('files');
+        return;
+      }
     }
 
     const candidate = buildCandidatePayload();
@@ -754,7 +1153,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
 
     if (byteLength > MAX_SUBMIT_PAYLOAD_BYTES) {
       setGlobalError(
-        '错误：填报文字总体积超过单次提交上限（256 KB），请精简指标描述并将详尽材料放入证明材料压缩包',
+        '错误：填报文字总体积超过单次提交上限（256 KB），请精简内容后再提交',
       );
       return;
     }
@@ -765,7 +1164,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [applyValidationFailuresAndFocus, buildCandidatePayload, zipItem]);
+  }, [
+    applyValidationFailuresAndFocus,
+    buildCandidatePayload,
+    enterpriseType,
+    zipItem,
+  ]);
 
   const handleConfirmSubmit = useCallback(async () => {
     if (isSubmitting || !isOpen) return;
@@ -894,7 +1298,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       );
     } catch {
       setGlobalError(
-        '错误：网络连接中断或服务器未响应，当前填写内容与附件已完整保留，可直接点击确认提交重试',
+        '错误：网络连接中断或服务器未响应，当前填写内容已完整保留，可直接点击确认提交重试',
       );
     } finally {
       setIsSubmitting(false);
@@ -922,6 +1326,54 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     resetAllToBlank();
     void fetchPublicStatus(effectiveSlug);
   }, [effectiveSlug, fetchPublicStatus, resetAllToBlank]);
+
+  const stepItems = useMemo<readonly { step: FillStep; label: string }[]>(
+    () => [
+      { step: 1, label: '填报信息' },
+      {
+        step: 2,
+        label: enterpriseType === 'hospital' ? '需求信息' : '产品信息',
+      },
+      { step: 3, label: '核对提交' },
+    ],
+    [enterpriseType],
+  );
+
+  const renderChannelCard = (
+    opt: (typeof RESPONDENT_CHANNEL_OPTIONS)[number],
+  ) => {
+    const selected = enterpriseType === opt.value;
+    const titleId = `channel-title-${opt.value}`;
+    const descId = `channel-desc-${opt.value}`;
+
+    return (
+      <label
+        key={opt.value}
+        className={`itei-channel-card${selected ? ' is-selected' : ''}${
+          !isOpen ? ' is-disabled' : ''
+        }`}
+      >
+        <input
+          type="radio"
+          name="enterpriseType"
+          value={opt.value}
+          checked={selected}
+          disabled={!isOpen}
+          aria-labelledby={titleId}
+          aria-describedby={descId}
+          onChange={() => handleEnterpriseTypeSelect(opt.value)}
+        />
+        <span className="itei-channel-card__content">
+          <span id={titleId} className="itei-channel-card__title">
+            {opt.label}
+          </span>
+          <span id={descId} className="itei-channel-card__desc">
+            {opt.description}
+          </span>
+        </span>
+      </label>
+    );
+  };
 
   const renderTechnicalFieldInputs = (
     prefix: string,
@@ -978,6 +1430,124 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       );
     });
 
+  const renderHospitalDemandInputs = (item: UiHospitalDemand, idx: number) => {
+    const rowPrefix = `demands.${idx}`;
+    const isNotEquipped = item.currentOrigin === '暂未配置';
+
+    return HOSPITAL_DEMAND_FIELD_DEFS.map((def) => {
+      const errKey = `${rowPrefix}.${def.key}`;
+      const domId = errorKeyToDomId(errKey);
+      const errMsg = fieldErrors[errKey];
+      const isRequired = !(def.optionalWhenNotEquipped && isNotEquipped);
+
+      if (def.control === 'radio') {
+        const radioOptions =
+          def.key === 'currentOrigin'
+            ? HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS
+            : HOSPITAL_TRIAL_WILLINGNESS_OPTIONS;
+        const currentVal = item[def.key];
+
+        return (
+          <div
+            key={errKey}
+            className={`itei-field${errMsg ? ' itei-field--error' : ''}`}
+          >
+            <span className="itei-field__label">
+              <span className="itei-field__req" aria-hidden="true">
+                *
+              </span>
+              {def.label}
+            </span>
+            <div id={domId} tabIndex={-1}>
+              <Radio.Group
+                value={currentVal || undefined}
+                disabled={!isOpen}
+                onChange={(e) =>
+                  handleDemandFieldChange(
+                    idx,
+                    item.uiId,
+                    def.key,
+                    String(e.target.value),
+                  )
+                }
+              >
+                {radioOptions.map((opt) => (
+                  <Radio key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </Radio>
+                ))}
+              </Radio.Group>
+            </div>
+            {errMsg ? (
+              <p role="alert" className="itei-field__error">
+                {errMsg}
+              </p>
+            ) : null}
+          </div>
+        );
+      }
+
+      return (
+        <div
+          key={errKey}
+          className={`itei-field${errMsg ? ' itei-field--error' : ''}`}
+        >
+          <label htmlFor={domId} className="itei-field__label">
+            {isRequired ? (
+              <span className="itei-field__req" aria-hidden="true">
+                *
+              </span>
+            ) : null}
+            {def.label}
+          </label>
+          {def.requirementNote ? (
+            <p className="itei-field__note">{def.requirementNote}</p>
+          ) : null}
+          {def.control === 'text' ? (
+            <input
+              id={domId}
+              type="text"
+              value={item[def.key]}
+              maxLength={def.maxLength}
+              placeholder={def.placeholder}
+              disabled={!isOpen}
+              onChange={(e) =>
+                handleDemandFieldChange(
+                  idx,
+                  item.uiId,
+                  def.key,
+                  e.target.value,
+                )
+              }
+            />
+          ) : (
+            <textarea
+              id={domId}
+              rows={def.key === 'futureRequirements' ? 4 : 3}
+              value={item[def.key]}
+              maxLength={def.maxLength}
+              placeholder={def.placeholder}
+              disabled={!isOpen}
+              onChange={(e) =>
+                handleDemandFieldChange(
+                  idx,
+                  item.uiId,
+                  def.key,
+                  e.target.value,
+                )
+              }
+            />
+          )}
+          {errMsg ? (
+            <p role="alert" className="itei-field__error">
+              {errMsg}
+            </p>
+          ) : null}
+        </div>
+      );
+    });
+  };
+
   const renderTechnicalReviewRows = (values: TechnicalFields) =>
     TECHNICAL_FIELD_DEFS.map((def) => {
       const val = values[def.key].trim();
@@ -992,10 +1562,26 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       );
     });
 
+  const renderHospitalDemandReviewRows = (item: UiHospitalDemand) => {
+    const isNotEquipped = item.currentOrigin === '暂未配置';
+    return HOSPITAL_DEMAND_FIELD_DEFS.map((def) => {
+      const val = String(item[def.key] ?? '').trim();
+      if (def.optionalWhenNotEquipped && isNotEquipped && val.length === 0) {
+        return null;
+      }
+      return (
+        <tr key={def.key}>
+          <th scope="row">{def.label}</th>
+          <td>{val}</td>
+        </tr>
+      );
+    });
+  };
+
   const stepBarNode =
     receipt === null ? (
       <nav className="itei-step-bar" aria-label="填报流程步骤">
-        {STEP_ITEMS.map((item) => {
+        {stepItems.map((item) => {
           const isActive = step === item.step;
           const isCompletedPrior = item.step < step;
           const classNames = ['itei-step-bar__item'];
@@ -1050,17 +1636,31 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     </div>
   ) : undefined;
 
-  const activeGuideSpec =
-    enterpriseType === 'part'
-      ? FILL_GUIDE_EXAMPLES.part
-      : FILL_GUIDE_EXAMPLES.whole;
-
   const confirmedZipForReview =
-    zipItem && zipItem.status === 'done' && zipItem.fileId ? zipItem : null;
+    enterpriseType !== 'hospital' &&
+    zipItem &&
+    zipItem.status === 'done' &&
+    zipItem.fileId
+      ? zipItem
+      : null;
+
+  const switchModalSummary = useMemo(() => {
+    if (!pendingTypeSwitch) return '';
+    if (pendingTypeSwitch === 'hospital') {
+      return '切换为医疗机构（医院侧需求调研）将清空当前已填写的企业产品征集信息与已选附件。';
+    }
+    if (enterpriseType === 'hospital') {
+      return `切换为${resolveRespondentTypeLabel(pendingTypeSwitch)}（企业侧产品征集）将清空当前已填写的医疗机构专家信息与装备攻关需求。`;
+    }
+    if (pendingTypeSwitch === 'part') {
+      return '切换为零部件企业将清除已填写的产品类型、整机技术指标及配套部件内容；企业信息、产品名称与已上传的证明材料压缩包将保留。';
+    }
+    return '切换为整机企业将清除已填写的所属环节、配套整机及零部件技术指标内容；企业信息、产品名称与已上传的证明材料压缩包将保留。';
+  }, [enterpriseType, pendingTypeSwitch]);
 
   return (
     <AppShell
-      title="高端医疗装备产品征集"
+      title={resolveHeaderTitle(enterpriseType)}
       variant="form"
       subHeader={stepBarNode}
       notice={noticeStackNode}
@@ -1079,23 +1679,35 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                 <span className="itei-field__req" aria-hidden="true">
                   *
                 </span>
-                企业类型
+                填报主体
               </span>
-              <div id="field-enterpriseType" tabIndex={-1}>
-                <Radio.Group
-                  value={enterpriseType || undefined}
-                  disabled={!isOpen}
-                  onChange={(e) =>
-                    handleEnterpriseTypeSelect(e.target.value as EnterpriseType)
-                  }
-                >
-                  {ENTERPRISE_TYPE_OPTIONS.map((opt) => (
-                    <Radio key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </Radio>
-                  ))}
-                </Radio.Group>
+
+              <div
+                id="field-enterpriseType"
+                role="radiogroup"
+                aria-label="填报主体"
+                tabIndex={-1}
+                className="itei-channel-tracks"
+              >
+                <div className="itei-channel-group">
+                  <div className="itei-channel-group__heading">
+                    企业侧 · 高端医疗装备产品征集
+                  </div>
+                  <div className="itei-channel-grid">
+                    {ENTERPRISE_CHANNELS.map(renderChannelCard)}
+                  </div>
+                </div>
+
+                <div className="itei-channel-group">
+                  <div className="itei-channel-group__heading">
+                    医院侧 · 高端医疗装备需求调研
+                  </div>
+                  <div className="itei-channel-grid itei-channel-grid--single">
+                    {HOSPITAL_CHANNELS.map(renderChannelCard)}
+                  </div>
+                </div>
               </div>
+
               {fieldErrors.enterpriseType ? (
                 <p role="alert" className="itei-field__error">
                   {fieldErrors.enterpriseType}
@@ -1103,95 +1715,271 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
               ) : null}
             </div>
 
-            <div
-              className={`itei-field${
-                fieldErrors.enterprise ? ' itei-field--error' : ''
-              }`}
-            >
-              <label htmlFor="field-enterprise" className="itei-field__label">
-                <span className="itei-field__req" aria-hidden="true">
-                  *
-                </span>
-                企业名称
-              </label>
-              <input
-                id="field-enterprise"
-                type="text"
-                value={enterprise}
-                maxLength={MAX_ENTERPRISE_NAME_LENGTH}
-                placeholder="请输入企业法定全称"
-                disabled={!isOpen}
-                onChange={(e) => {
-                  setEnterprise(e.target.value);
-                  clearSingleFieldError('enterprise');
-                  rotateIdempotencyKey();
-                }}
-              />
-              {fieldErrors.enterprise ? (
-                <p role="alert" className="itei-field__error">
-                  {fieldErrors.enterprise}
-                </p>
-              ) : null}
-            </div>
+            {enterpriseType === '' ? (
+              <div className="itei-channel-placeholder" role="note">
+                请先选择上方填报主体（整机企业、零部件企业或医疗机构），以展开对应填报项。
+              </div>
+            ) : enterpriseType === 'hospital' ? (
+              <>
+                <div
+                  className={`itei-field${
+                    fieldErrors.hospitalName ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label
+                    htmlFor="field-hospitalName"
+                    className="itei-field__label"
+                  >
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    所在单位
+                  </label>
+                  <input
+                    id="field-hospitalName"
+                    type="text"
+                    value={hospitalName}
+                    maxLength={MAX_HOSPITAL_NAME_LENGTH}
+                    placeholder="请输入医院或医疗机构全称"
+                    disabled={!isOpen}
+                    onChange={(e) => {
+                      setHospitalName(e.target.value);
+                      clearSingleFieldError('hospitalName');
+                      rotateIdempotencyKey();
+                    }}
+                  />
+                  {fieldErrors.hospitalName ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.hospitalName}
+                    </p>
+                  ) : null}
+                </div>
 
-            <div
-              className={`itei-field${
-                fieldErrors.contactName ? ' itei-field--error' : ''
-              }`}
-            >
-              <label htmlFor="field-contactName" className="itei-field__label">
-                <span className="itei-field__req" aria-hidden="true">
-                  *
-                </span>
-                填报人姓名
-              </label>
-              <input
-                id="field-contactName"
-                type="text"
-                value={contactName}
-                maxLength={MAX_CONTACT_NAME_LENGTH}
-                placeholder="请输入填报联系人姓名"
-                disabled={!isOpen}
-                onChange={(e) => {
-                  setContactName(e.target.value);
-                  clearSingleFieldError('contactName');
-                  rotateIdempotencyKey();
-                }}
-              />
-              {fieldErrors.contactName ? (
-                <p role="alert" className="itei-field__error">
-                  {fieldErrors.contactName}
-                </p>
-              ) : null}
-            </div>
+                <div
+                  className={`itei-field${
+                    fieldErrors.department ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label
+                    htmlFor="field-department"
+                    className="itei-field__label"
+                  >
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    临床科室
+                  </label>
+                  <input
+                    id="field-department"
+                    type="text"
+                    value={department}
+                    maxLength={MAX_HOSPITAL_DEPARTMENT_LENGTH}
+                    placeholder="请输入临床科室名称，如放射科、心血管内科"
+                    disabled={!isOpen}
+                    onChange={(e) => {
+                      setDepartment(e.target.value);
+                      clearSingleFieldError('department');
+                      rotateIdempotencyKey();
+                    }}
+                  />
+                  {fieldErrors.department ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.department}
+                    </p>
+                  ) : null}
+                </div>
 
-            <div
-              className={`itei-field${
-                fieldErrors.phone ? ' itei-field--error' : ''
-              }`}
-            >
-              <label htmlFor="field-phone" className="itei-field__label">
-                <span className="itei-field__req" aria-hidden="true">
-                  *
-                </span>
-                手机号
-              </label>
-              <input
-                id="field-phone"
-                type="tel"
-                inputMode="numeric"
-                value={phone}
-                maxLength={11}
-                placeholder="请输入 11 位手机号码"
-                disabled={!isOpen}
-                onChange={(e) => handlePhoneInput(e.target.value)}
-              />
-              {fieldErrors.phone ? (
-                <p role="alert" className="itei-field__error">
-                  {fieldErrors.phone}
-                </p>
-              ) : null}
-            </div>
+                <div
+                  className={`itei-field${
+                    fieldErrors.expertName ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label
+                    htmlFor="field-expertName"
+                    className="itei-field__label"
+                  >
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    专家姓名
+                  </label>
+                  <input
+                    id="field-expertName"
+                    type="text"
+                    value={expertName}
+                    maxLength={MAX_HOSPITAL_EXPERT_NAME_LENGTH}
+                    placeholder="请输入填报专家姓名"
+                    disabled={!isOpen}
+                    onChange={(e) => {
+                      setExpertName(e.target.value);
+                      clearSingleFieldError('expertName');
+                      rotateIdempotencyKey();
+                    }}
+                  />
+                  {fieldErrors.expertName ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.expertName}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div
+                  className={`itei-field${
+                    fieldErrors.title ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label htmlFor="field-title" className="itei-field__label">
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    职务职称
+                  </label>
+                  <input
+                    id="field-title"
+                    type="text"
+                    value={title}
+                    maxLength={MAX_HOSPITAL_TITLE_LENGTH}
+                    placeholder="请输入职务及职称，如科主任 / 主任医师"
+                    disabled={!isOpen}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      clearSingleFieldError('title');
+                      rotateIdempotencyKey();
+                    }}
+                  />
+                  {fieldErrors.title ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.title}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div
+                  className={`itei-field${
+                    fieldErrors.phone ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label htmlFor="field-phone" className="itei-field__label">
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    联系电话
+                  </label>
+                  <input
+                    id="field-phone"
+                    type="tel"
+                    value={phone}
+                    maxLength={24}
+                    placeholder="请输入 11 位手机号或区号-固定电话"
+                    disabled={!isOpen}
+                    onChange={(e) => handlePhoneInput(e.target.value)}
+                  />
+                  {fieldErrors.phone ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.phone}
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            ) : (
+              <>
+                <div
+                  className={`itei-field${
+                    fieldErrors.enterprise ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label
+                    htmlFor="field-enterprise"
+                    className="itei-field__label"
+                  >
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    企业名称
+                  </label>
+                  <input
+                    id="field-enterprise"
+                    type="text"
+                    value={enterprise}
+                    maxLength={MAX_ENTERPRISE_NAME_LENGTH}
+                    placeholder="请输入企业法定全称"
+                    disabled={!isOpen}
+                    onChange={(e) => {
+                      setEnterprise(e.target.value);
+                      clearSingleFieldError('enterprise');
+                      rotateIdempotencyKey();
+                    }}
+                  />
+                  {fieldErrors.enterprise ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.enterprise}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div
+                  className={`itei-field${
+                    fieldErrors.contactName ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label
+                    htmlFor="field-contactName"
+                    className="itei-field__label"
+                  >
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    填报人姓名
+                  </label>
+                  <input
+                    id="field-contactName"
+                    type="text"
+                    value={contactName}
+                    maxLength={MAX_CONTACT_NAME_LENGTH}
+                    placeholder="请输入填报联系人姓名"
+                    disabled={!isOpen}
+                    onChange={(e) => {
+                      setContactName(e.target.value);
+                      clearSingleFieldError('contactName');
+                      rotateIdempotencyKey();
+                    }}
+                  />
+                  {fieldErrors.contactName ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.contactName}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div
+                  className={`itei-field${
+                    fieldErrors.phone ? ' itei-field--error' : ''
+                  }`}
+                >
+                  <label htmlFor="field-phone" className="itei-field__label">
+                    <span className="itei-field__req" aria-hidden="true">
+                      *
+                    </span>
+                    手机号
+                  </label>
+                  <input
+                    id="field-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    value={phone}
+                    maxLength={11}
+                    placeholder="请输入 11 位手机号码"
+                    disabled={!isOpen}
+                    onChange={(e) => handlePhoneInput(e.target.value)}
+                  />
+                  {fieldErrors.phone ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.phone}
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            )}
           </section>
 
           <div className="itei-step-actions itei-step-actions--end">
@@ -1206,344 +1994,459 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           </div>
         </div>
       ) : step === 2 ? (
-        <div>
-          <section className="itei-form-section" aria-label="产品信息">
-            <div className="itei-form-section__header">
-              <h2 className="itei-form-section__title">
-                {enterpriseType === 'part' ? '零部件产品信息' : '整机产品信息'}
-              </h2>
-              <Button size="small" onClick={() => setGuideModalOpen(true)}>
-                填写说明
-              </Button>
-            </div>
+        enterpriseType === 'hospital' ? (
+          <div>
+            <section className="itei-form-section" aria-label="需求信息">
+              <div className="itei-form-section__header">
+                <h2 className="itei-form-section__title">
+                  临床高端医疗装备需求调研
+                </h2>
+                <Button size="small" onClick={() => setGuideModalOpen(true)}>
+                  填写说明
+                </Button>
+              </div>
 
-            <div
-              className={`itei-field${
-                fieldErrors.productName ? ' itei-field--error' : ''
-              }`}
-            >
-              <label htmlFor="field-productName" className="itei-field__label">
-                <span className="itei-field__req" aria-hidden="true">
-                  *
-                </span>
-                产品名称
-              </label>
-              <input
-                id="field-productName"
-                type="text"
-                value={productName}
-                maxLength={MAX_PRODUCT_NAME_LENGTH}
-                placeholder="请输入征集产品名称"
-                disabled={!isOpen}
-                onChange={(e) => {
-                  setProductName(e.target.value);
-                  clearSingleFieldError('productName');
-                  rotateIdempotencyKey();
-                }}
-              />
-              {fieldErrors.productName ? (
-                <p role="alert" className="itei-field__error">
-                  {fieldErrors.productName}
-                </p>
-              ) : null}
-            </div>
+              <div className="itei-subforms">
+                {demands.map((item, idx) => {
+                  const rowPrefix = `demands.${idx}`;
+                  const hasRowError = Object.keys(fieldErrors).some(
+                    (k) => k === rowPrefix || k.startsWith(`${rowPrefix}.`),
+                  );
+                  const showCardHeader = demands.length > 1 || item.collapsed;
 
-            {enterpriseType === 'whole' ? (
-              <>
-                <div
-                  className={`itei-field${
-                    fieldErrors.productType ? ' itei-field--error' : ''
-                  }`}
-                >
-                  <span className="itei-field__label">
-                    <span className="itei-field__req" aria-hidden="true">
-                      *
-                    </span>
-                    产品类型
-                  </span>
-                  <div id="field-productType" tabIndex={-1}>
-                    <Radio.Group
-                      value={productType || undefined}
-                      disabled={!isOpen}
-                      onChange={(e) => {
-                        setProductType(e.target.value as ProductType);
-                        clearSingleFieldError('productType');
-                        rotateIdempotencyKey();
-                      }}
+                  return (
+                    <div
+                      key={item.uiId}
+                      className={`itei-subform-card${
+                        hasRowError ? ' itei-subform-card--error' : ''
+                      }`}
                     >
-                      {PRODUCT_TYPE_OPTIONS.map((opt) => (
-                        <Radio key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </Radio>
-                      ))}
-                    </Radio.Group>
-                  </div>
-                  {fieldErrors.productType ? (
-                    <p role="alert" className="itei-field__error">
-                      {fieldErrors.productType}
-                    </p>
-                  ) : null}
-                </div>
-
-                {renderTechnicalFieldInputs(
-                  'whole',
-                  wholeFields,
-                  handleWholeTechFieldChange,
-                )}
-              </>
-            ) : (
-              <>
-                <div
-                  className={`itei-field${
-                    fieldErrors.category ? ' itei-field--error' : ''
-                  }`}
-                >
-                  <label htmlFor="field-category" className="itei-field__label">
-                    <span className="itei-field__req" aria-hidden="true">
-                      *
-                    </span>
-                    所属环节
-                  </label>
-                  <select
-                    id="field-category"
-                    value={partCategory}
-                    disabled={!isOpen}
-                    onChange={(e) => {
-                      setPartCategory(e.target.value as MedicalCategory | '');
-                      clearSingleFieldError('category');
-                      rotateIdempotencyKey();
-                    }}
-                  >
-                    <option value="">请选择所属环节</option>
-                    {PART_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.category ? (
-                    <p role="alert" className="itei-field__error">
-                      {fieldErrors.category}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div
-                  className={`itei-field${
-                    fieldErrors.supportingMachine ? ' itei-field--error' : ''
-                  }`}
-                >
-                  <label
-                    htmlFor="field-supportingMachine"
-                    className="itei-field__label"
-                  >
-                    <span className="itei-field__req" aria-hidden="true">
-                      *
-                    </span>
-                    配套整机
-                  </label>
-                  <p className="itei-field__note">
-                    可填写配套整机名称、型号或整机企业
-                  </p>
-                  <textarea
-                    id="field-supportingMachine"
-                    rows={2}
-                    value={supportingMachine}
-                    maxLength={MAX_SUPPORTING_MACHINE_LENGTH}
-                    disabled={!isOpen}
-                    onChange={(e) => {
-                      setSupportingMachine(e.target.value);
-                      clearSingleFieldError('supportingMachine');
-                      rotateIdempotencyKey();
-                    }}
-                  />
-                  {fieldErrors.supportingMachine ? (
-                    <p role="alert" className="itei-field__error">
-                      {fieldErrors.supportingMachine}
-                    </p>
-                  ) : null}
-                </div>
-
-                {renderTechnicalFieldInputs(
-                  'part',
-                  partFields,
-                  handlePartTechFieldChange,
-                )}
-              </>
-            )}
-          </section>
-
-          {enterpriseType === 'whole' ? (
-            <section className="itei-form-section" aria-label="配套部件">
-              {subforms.length > 0 ? (
-                <div className="itei-subforms">
-                  {subforms.map((sub, idx) => {
-                    const rowPrefix = `subforms.${idx}`;
-                    const hasRowError = Object.keys(fieldErrors).some(
-                      (k) => k === rowPrefix || k.startsWith(`${rowPrefix}.`),
-                    );
-                    const catErrKey = `${rowPrefix}.category`;
-                    const catDomId = errorKeyToDomId(catErrKey);
-                    const catErr = fieldErrors[catErrKey];
-
-                    return (
-                      <div
-                        key={sub.uiId}
-                        className={`itei-subform-card${
-                          hasRowError ? ' itei-subform-card--error' : ''
-                        }`}
-                      >
+                      {showCardHeader ? (
                         <div className="itei-subform-card__head">
                           <h3 className="itei-subform-card__title">
-                            {formatSubformCardTitle(sub)}
+                            {formatHospitalDemandCardTitle(item, idx)}
                           </h3>
                           <div className="itei-subform-card__actions">
                             <button
                               type="button"
                               onClick={() =>
-                                handleToggleSubformCollapse(sub.uiId)
+                                handleToggleDemandCollapse(item.uiId)
                               }
                             >
-                              {sub.collapsed ? '编辑' : '收起'}
+                              {item.collapsed ? '编辑' : '收起'}
                             </button>
-                            <button
-                              type="button"
-                              data-danger="true"
-                              className="itei-subform-btn--danger"
-                              disabled={!isOpen}
-                              onClick={() => handleRequestDeleteSubform(sub)}
-                            >
-                              删除
-                            </button>
+                            {demands.length > 1 ? (
+                              <button
+                                type="button"
+                                data-danger="true"
+                                className="itei-subform-btn--danger"
+                                disabled={!isOpen}
+                                onClick={() => handleRequestDeleteDemand(item)}
+                              >
+                                删除
+                              </button>
+                            ) : null}
                           </div>
                         </div>
+                      ) : null}
 
-                        {!sub.collapsed ? (
-                          <div className="itei-subform-card__body">
-                            <div
-                              className={`itei-field${
-                                catErr ? ' itei-field--error' : ''
-                              }`}
-                            >
-                              <label
-                                htmlFor={catDomId}
-                                className="itei-field__label"
-                              >
-                                <span
-                                  className="itei-field__req"
-                                  aria-hidden="true"
-                                >
-                                  *
-                                </span>
-                                所属环节
-                              </label>
-                              <select
-                                id={catDomId}
-                                value={sub.category}
-                                disabled={!isOpen}
-                                onChange={(e) =>
-                                  handleSubformCategoryChange(
-                                    idx,
-                                    sub.uiId,
-                                    e.target.value as MedicalCategory | '',
-                                  )
-                                }
-                              >
-                                <option value="">请选择所属环节</option>
-                                {WHOLE_SUBFORM_CATEGORIES.map((cat) => (
-                                  <option key={cat} value={cat}>
-                                    {cat}
-                                  </option>
-                                ))}
-                              </select>
-                              {catErr ? (
-                                <p role="alert" className="itei-field__error">
-                                  {catErr}
-                                </p>
-                              ) : null}
-                            </div>
+                      {!item.collapsed ? (
+                        <div className="itei-subform-card__body">
+                          {renderHospitalDemandInputs(item, idx)}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
 
-                            {renderTechnicalFieldInputs(
-                              rowPrefix,
-                              sub.fields,
-                              (tKey, tVal) =>
-                                handleSubformTechFieldChange(
-                                  idx,
-                                  sub.uiId,
-                                  tKey,
-                                  tVal,
-                                ),
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              <div id="field-subforms" tabIndex={-1}>
+              <div id="field-demands" tabIndex={-1}>
                 <Button
-                  onClick={handleAddSubform}
-                  disabled={!isOpen || subforms.length >= MAX_SUBFORMS_COUNT}
+                  onClick={handleAddDemand}
+                  disabled={
+                    !isOpen || demands.length >= MAX_HOSPITAL_DEMANDS_COUNT
+                  }
                 >
-                  添加配套部件
+                  添加攻关装备
                 </Button>
-                {fieldErrors.subforms ? (
+                {fieldErrors.demands ? (
                   <p role="alert" className="itei-field__error">
-                    {fieldErrors.subforms}
+                    {fieldErrors.demands}
                   </p>
                 ) : null}
               </div>
             </section>
-          ) : null}
 
-          <section className="itei-form-section" aria-label="证明材料压缩包">
-            <div
-              id="field-files"
-              tabIndex={-1}
-              className={`itei-field${
-                fieldErrors.files ? ' itei-field--error' : ''
-              }`}
-            >
-              <span className="itei-field__label">证明材料压缩包</span>
-              <ZipFileUpload
-                slug={resolvedSlug}
-                fieldId={EVIDENCE_ZIP_FIELD_ID}
+            <div className="itei-step-actions">
+              <Button
+                size="large"
+                onClick={() => {
+                  setGlobalError(null);
+                  setStep(1);
+                }}
+              >
+                上一步
+              </Button>
+              <Button
+                type="primary"
+                size="large"
                 disabled={!isOpen}
-                quotaCanUpload={quotaCanUpload}
-                generationKey={uploadGenerationKey}
-                item={zipItem}
-                onChange={handleZipChange}
-              />
-              {fieldErrors.files ? (
-                <p role="alert" className="itei-field__error">
-                  {fieldErrors.files}
-                </p>
-              ) : null}
+                onClick={handleProceedToReview}
+              >
+                核对信息
+              </Button>
             </div>
-          </section>
-
-          <div className="itei-step-actions">
-            <Button
-              size="large"
-              onClick={() => {
-                setGlobalError(null);
-                setStep(1);
-              }}
-            >
-              上一步
-            </Button>
-            <Button
-              type="primary"
-              size="large"
-              disabled={!isOpen}
-              onClick={handleProceedToReview}
-            >
-              核对信息
-            </Button>
           </div>
-        </div>
+        ) : (
+          <div>
+            <section className="itei-form-section" aria-label="产品信息">
+              <div className="itei-form-section__header">
+                <h2 className="itei-form-section__title">
+                  {enterpriseType === 'part'
+                    ? '零部件产品信息'
+                    : '整机产品信息'}
+                </h2>
+                <Button size="small" onClick={() => setGuideModalOpen(true)}>
+                  填写说明
+                </Button>
+              </div>
+
+              <div
+                className={`itei-field${
+                  fieldErrors.productName ? ' itei-field--error' : ''
+                }`}
+              >
+                <label
+                  htmlFor="field-productName"
+                  className="itei-field__label"
+                >
+                  <span className="itei-field__req" aria-hidden="true">
+                    *
+                  </span>
+                  产品名称
+                </label>
+                <input
+                  id="field-productName"
+                  type="text"
+                  value={productName}
+                  maxLength={MAX_PRODUCT_NAME_LENGTH}
+                  placeholder="请输入征集产品名称"
+                  disabled={!isOpen}
+                  onChange={(e) => {
+                    setProductName(e.target.value);
+                    clearSingleFieldError('productName');
+                    rotateIdempotencyKey();
+                  }}
+                />
+                {fieldErrors.productName ? (
+                  <p role="alert" className="itei-field__error">
+                    {fieldErrors.productName}
+                  </p>
+                ) : null}
+              </div>
+
+              {enterpriseType === 'whole' ? (
+                <>
+                  <div
+                    className={`itei-field${
+                      fieldErrors.productType ? ' itei-field--error' : ''
+                    }`}
+                  >
+                    <span className="itei-field__label">
+                      <span className="itei-field__req" aria-hidden="true">
+                        *
+                      </span>
+                      产品类型
+                    </span>
+                    <div id="field-productType" tabIndex={-1}>
+                      <Radio.Group
+                        value={productType || undefined}
+                        disabled={!isOpen}
+                        onChange={(e) => {
+                          setProductType(e.target.value as ProductType);
+                          clearSingleFieldError('productType');
+                          rotateIdempotencyKey();
+                        }}
+                      >
+                        {PRODUCT_TYPE_OPTIONS.map((opt) => (
+                          <Radio key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </Radio>
+                        ))}
+                      </Radio.Group>
+                    </div>
+                    {fieldErrors.productType ? (
+                      <p role="alert" className="itei-field__error">
+                        {fieldErrors.productType}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {renderTechnicalFieldInputs(
+                    'whole',
+                    wholeFields,
+                    handleWholeTechFieldChange,
+                  )}
+                </>
+              ) : (
+                <>
+                  <div
+                    className={`itei-field${
+                      fieldErrors.category ? ' itei-field--error' : ''
+                    }`}
+                  >
+                    <label
+                      htmlFor="field-category"
+                      className="itei-field__label"
+                    >
+                      <span className="itei-field__req" aria-hidden="true">
+                        *
+                      </span>
+                      所属环节
+                    </label>
+                    <select
+                      id="field-category"
+                      value={partCategory}
+                      disabled={!isOpen}
+                      onChange={(e) => {
+                        setPartCategory(
+                          e.target.value as MedicalCategory | '',
+                        );
+                        clearSingleFieldError('category');
+                        rotateIdempotencyKey();
+                      }}
+                    >
+                      <option value="">请选择所属环节</option>
+                      {PART_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.category ? (
+                      <p role="alert" className="itei-field__error">
+                        {fieldErrors.category}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div
+                    className={`itei-field${
+                      fieldErrors.supportingMachine ? ' itei-field--error' : ''
+                    }`}
+                  >
+                    <label
+                      htmlFor="field-supportingMachine"
+                      className="itei-field__label"
+                    >
+                      <span className="itei-field__req" aria-hidden="true">
+                        *
+                      </span>
+                      配套整机
+                    </label>
+                    <p className="itei-field__note">
+                      可填写配套整机名称、型号或整机企业
+                    </p>
+                    <textarea
+                      id="field-supportingMachine"
+                      rows={2}
+                      value={supportingMachine}
+                      maxLength={MAX_SUPPORTING_MACHINE_LENGTH}
+                      disabled={!isOpen}
+                      onChange={(e) => {
+                        setSupportingMachine(e.target.value);
+                        clearSingleFieldError('supportingMachine');
+                        rotateIdempotencyKey();
+                      }}
+                    />
+                    {fieldErrors.supportingMachine ? (
+                      <p role="alert" className="itei-field__error">
+                        {fieldErrors.supportingMachine}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {renderTechnicalFieldInputs(
+                    'part',
+                    partFields,
+                    handlePartTechFieldChange,
+                  )}
+                </>
+              )}
+            </section>
+
+            {enterpriseType === 'whole' ? (
+              <section className="itei-form-section" aria-label="配套部件">
+                {subforms.length > 0 ? (
+                  <div className="itei-subforms">
+                    {subforms.map((sub, idx) => {
+                      const rowPrefix = `subforms.${idx}`;
+                      const hasRowError = Object.keys(fieldErrors).some(
+                        (k) => k === rowPrefix || k.startsWith(`${rowPrefix}.`),
+                      );
+                      const catErrKey = `${rowPrefix}.category`;
+                      const catDomId = errorKeyToDomId(catErrKey);
+                      const catErr = fieldErrors[catErrKey];
+
+                      return (
+                        <div
+                          key={sub.uiId}
+                          className={`itei-subform-card${
+                            hasRowError ? ' itei-subform-card--error' : ''
+                          }`}
+                        >
+                          <div className="itei-subform-card__head">
+                            <h3 className="itei-subform-card__title">
+                              {formatSubformCardTitle(sub)}
+                            </h3>
+                            <div className="itei-subform-card__actions">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleSubformCollapse(sub.uiId)
+                                }
+                              >
+                                {sub.collapsed ? '编辑' : '收起'}
+                              </button>
+                              <button
+                                type="button"
+                                data-danger="true"
+                                className="itei-subform-btn--danger"
+                                disabled={!isOpen}
+                                onClick={() => handleRequestDeleteSubform(sub)}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          </div>
+
+                          {!sub.collapsed ? (
+                            <div className="itei-subform-card__body">
+                              <div
+                                className={`itei-field${
+                                  catErr ? ' itei-field--error' : ''
+                                }`}
+                              >
+                                <label
+                                  htmlFor={catDomId}
+                                  className="itei-field__label"
+                                >
+                                  <span
+                                    className="itei-field__req"
+                                    aria-hidden="true"
+                                  >
+                                    *
+                                  </span>
+                                  所属环节
+                                </label>
+                                <select
+                                  id={catDomId}
+                                  value={sub.category}
+                                  disabled={!isOpen}
+                                  onChange={(e) =>
+                                    handleSubformCategoryChange(
+                                      idx,
+                                      sub.uiId,
+                                      e.target.value as MedicalCategory | '',
+                                    )
+                                  }
+                                >
+                                  <option value="">请选择所属环节</option>
+                                  {WHOLE_SUBFORM_CATEGORIES.map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {cat}
+                                    </option>
+                                  ))}
+                                </select>
+                                {catErr ? (
+                                  <p role="alert" className="itei-field__error">
+                                    {catErr}
+                                  </p>
+                                ) : null}
+                              </div>
+
+                              {renderTechnicalFieldInputs(
+                                rowPrefix,
+                                sub.fields,
+                                (tKey, tVal) =>
+                                  handleSubformTechFieldChange(
+                                    idx,
+                                    sub.uiId,
+                                    tKey,
+                                    tVal,
+                                  ),
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                <div id="field-subforms" tabIndex={-1}>
+                  <Button
+                    onClick={handleAddSubform}
+                    disabled={!isOpen || subforms.length >= MAX_SUBFORMS_COUNT}
+                  >
+                    添加配套部件
+                  </Button>
+                  {fieldErrors.subforms ? (
+                    <p role="alert" className="itei-field__error">
+                      {fieldErrors.subforms}
+                    </p>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
+
+            <section className="itei-form-section" aria-label="证明材料压缩包">
+              <div
+                id="field-files"
+                tabIndex={-1}
+                className={`itei-field${
+                  fieldErrors.files ? ' itei-field--error' : ''
+                }`}
+              >
+                <span className="itei-field__label">证明材料压缩包</span>
+                <ZipFileUpload
+                  slug={resolvedSlug}
+                  fieldId={EVIDENCE_ZIP_FIELD_ID}
+                  disabled={!isOpen}
+                  quotaCanUpload={quotaCanUpload}
+                  generationKey={uploadGenerationKey}
+                  item={zipItem}
+                  onChange={handleZipChange}
+                />
+                {fieldErrors.files ? (
+                  <p role="alert" className="itei-field__error">
+                    {fieldErrors.files}
+                  </p>
+                ) : null}
+              </div>
+            </section>
+
+            <div className="itei-step-actions">
+              <Button
+                size="large"
+                onClick={() => {
+                  setGlobalError(null);
+                  setStep(1);
+                }}
+              >
+                上一步
+              </Button>
+              <Button
+                type="primary"
+                size="large"
+                disabled={!isOpen}
+                onClick={handleProceedToReview}
+              >
+                核对信息
+              </Button>
+            </div>
+          </div>
+        )
       ) : (
         <div>
           <section className="itei-review-group" aria-label="填报信息核对">
@@ -1553,112 +2456,168 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
             <table className="itei-review-table">
               <tbody>
                 <tr>
-                  <th scope="row">企业类型</th>
-                  <td>
-                    {enterpriseType === 'part' ? '零部件企业' : '整机企业'}
-                  </td>
+                  <th scope="row">填报主体</th>
+                  <td>{resolveRespondentTypeLabel(enterpriseType)}</td>
                 </tr>
-                <tr>
-                  <th scope="row">企业名称</th>
-                  <td>{enterprise.trim().replace(/\s+/g, ' ')}</td>
-                </tr>
-                <tr>
-                  <th scope="row">填报人姓名</th>
-                  <td>{contactName.trim()}</td>
-                </tr>
-                <tr>
-                  <th scope="row">手机号</th>
-                  <td>{phone.trim()}</td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-
-          <section className="itei-review-group" aria-label="产品信息核对">
-            <div className="itei-review-group__head">
-              <h2 className="itei-review-group__title">产品信息</h2>
-            </div>
-            <table className="itei-review-table">
-              <tbody>
-                <tr>
-                  <th scope="row">产品名称</th>
-                  <td>{productName.trim()}</td>
-                </tr>
-                {enterpriseType === 'whole' ? (
+                {enterpriseType === 'hospital' ? (
                   <>
                     <tr>
-                      <th scope="row">产品类型</th>
-                      <td>{productType}</td>
+                      <th scope="row">所在单位</th>
+                      <td>{hospitalName.trim().replace(/\s+/g, ' ')}</td>
                     </tr>
-                    {renderTechnicalReviewRows(wholeFields)}
+                    <tr>
+                      <th scope="row">临床科室</th>
+                      <td>{department.trim().replace(/\s+/g, ' ')}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">专家姓名</th>
+                      <td>{expertName.trim()}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">职务职称</th>
+                      <td>{title.trim().replace(/\s+/g, ' ')}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">联系电话</th>
+                      <td>{phone.trim()}</td>
+                    </tr>
                   </>
                 ) : (
                   <>
                     <tr>
-                      <th scope="row">所属环节</th>
-                      <td>{partCategory}</td>
+                      <th scope="row">企业名称</th>
+                      <td>{enterprise.trim().replace(/\s+/g, ' ')}</td>
                     </tr>
                     <tr>
-                      <th scope="row">配套整机</th>
-                      <td>{supportingMachine.trim()}</td>
+                      <th scope="row">填报人姓名</th>
+                      <td>{contactName.trim()}</td>
                     </tr>
-                    {renderTechnicalReviewRows(partFields)}
+                    <tr>
+                      <th scope="row">手机号</th>
+                      <td>{phone.trim()}</td>
+                    </tr>
                   </>
                 )}
               </tbody>
             </table>
           </section>
 
-          {enterpriseType === 'whole' && subforms.length > 0 ? (
-            <section className="itei-review-group" aria-label="配套部件核对">
+          {enterpriseType === 'hospital' ? (
+            <section className="itei-review-group" aria-label="装备需求核对">
               <div className="itei-review-group__head">
-                <h2 className="itei-review-group__title">配套部件</h2>
+                <h2 className="itei-review-group__title">
+                  临床高端医疗装备需求（共 {demands.length} 项）
+                </h2>
               </div>
-              {subforms.map((sub, idx) => (
+              {demands.map((item, idx) => (
                 <div
-                  key={sub.uiId}
+                  key={item.uiId}
                   style={
-                    idx > 0
-                      ? { borderTop: '2px solid var(--border)' }
-                      : undefined
+                    idx > 0 ? { borderTop: '2px solid var(--border)' } : undefined
                   }
                 >
                   <table className="itei-review-table">
-                    <tbody>
-                      <tr>
-                        <th scope="row">所属环节</th>
-                        <td>{sub.category}</td>
-                      </tr>
-                      {renderTechnicalReviewRows(sub.fields)}
-                    </tbody>
+                    <tbody>{renderHospitalDemandReviewRows(item)}</tbody>
                   </table>
                 </div>
               ))}
             </section>
-          ) : null}
+          ) : (
+            <>
+              <section className="itei-review-group" aria-label="产品信息核对">
+                <div className="itei-review-group__head">
+                  <h2 className="itei-review-group__title">产品信息</h2>
+                </div>
+                <table className="itei-review-table">
+                  <tbody>
+                    <tr>
+                      <th scope="row">产品名称</th>
+                      <td>{productName.trim()}</td>
+                    </tr>
+                    {enterpriseType === 'whole' ? (
+                      <>
+                        <tr>
+                          <th scope="row">产品类型</th>
+                          <td>{productType}</td>
+                        </tr>
+                        {renderTechnicalReviewRows(wholeFields)}
+                      </>
+                    ) : (
+                      <>
+                        <tr>
+                          <th scope="row">所属环节</th>
+                          <td>{partCategory}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">配套整机</th>
+                          <td>{supportingMachine.trim()}</td>
+                        </tr>
+                        {renderTechnicalReviewRows(partFields)}
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </section>
 
-          {confirmedZipForReview ? (
-            <section
-              className="itei-review-group"
-              aria-label="证明材料压缩包核对"
-            >
-              <div className="itei-review-group__head">
-                <h2 className="itei-review-group__title">证明材料压缩包</h2>
-              </div>
-              <table className="itei-review-table">
-                <tbody>
-                  <tr>
-                    <th scope="row">文件名称</th>
-                    <td>{confirmedZipForReview.originalName}</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">文件大小</th>
-                    <td>{formatZipBytes(confirmedZipForReview.sizeBytes)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </section>
-          ) : null}
+              {enterpriseType === 'whole' && subforms.length > 0 ? (
+                <section
+                  className="itei-review-group"
+                  aria-label="配套部件核对"
+                >
+                  <div className="itei-review-group__head">
+                    <h2 className="itei-review-group__title">配套部件</h2>
+                  </div>
+                  {subforms.map((sub, idx) => (
+                    <div
+                      key={sub.uiId}
+                      style={
+                        idx > 0
+                          ? { borderTop: '2px solid var(--border)' }
+                          : undefined
+                      }
+                    >
+                      <table className="itei-review-table">
+                        <tbody>
+                          <tr>
+                            <th scope="row">所属环节</th>
+                            <td>{sub.category}</td>
+                          </tr>
+                          {renderTechnicalReviewRows(sub.fields)}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                </section>
+              ) : null}
+
+              {confirmedZipForReview ? (
+                <section
+                  className="itei-review-group"
+                  aria-label="证明材料压缩包核对"
+                >
+                  <div className="itei-review-group__head">
+                    <h2 className="itei-review-group__title">
+                      证明材料压缩包
+                    </h2>
+                  </div>
+                  <table className="itei-review-table">
+                    <tbody>
+                      <tr>
+                        <th scope="row">文件名称</th>
+                        <td>{confirmedZipForReview.originalName}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">文件大小</th>
+                        <td>
+                          {formatZipBytes(confirmedZipForReview.sizeBytes)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </section>
+              ) : null}
+            </>
+          )}
 
           <div className="itei-step-actions">
             <Button
@@ -1684,10 +2643,10 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         </div>
       )}
 
-      {/* Enterprise Type Switch Data-Loss Prevention Confirmation Modal */}
+      {/* Respondent Type Switch Data-Loss Prevention Confirmation Modal */}
       <Modal
         open={pendingTypeSwitch !== null}
-        title="确认切换企业类型"
+        title="确认切换填报主体"
         onCancel={() => setPendingTypeSwitch(null)}
         onOk={() => {
           if (pendingTypeSwitch) {
@@ -1698,11 +2657,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         cancelText="取消"
         okButtonProps={{ danger: true }}
       >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
-          {pendingTypeSwitch === 'part'
-            ? '切换为零部件企业将清除已填写的产品类型、整机技术指标及配套部件内容；企业信息、产品名称与已上传的证明材料压缩包将保留。'
-            : '切换为整机企业将清除已填写的所属环节、配套整机及零部件技术指标内容；企业信息、产品名称与已上传的证明材料压缩包将保留。'}
-        </p>
+        <p style={{ margin: 0, lineHeight: 1.65 }}>{switchModalSummary}</p>
       </Modal>
 
       {/* Non-Empty Subform Deletion Confirmation Modal */}
@@ -1724,92 +2679,164 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         </p>
       </Modal>
 
+      {/* Non-Empty Hospital Demand Deletion Confirmation Modal */}
+      <Modal
+        open={pendingDeleteDemandId !== null}
+        title="确认删除攻关装备需求"
+        onCancel={() => setPendingDeleteDemandId(null)}
+        onOk={() => {
+          if (pendingDeleteDemandId) {
+            executeRemoveDemand(pendingDeleteDemandId);
+          }
+        }}
+        okText="确认删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+      >
+        <p style={{ margin: 0, lineHeight: 1.65 }}>
+          删除后将清除该项攻关装备已填写的临床需求与功能性能要求内容。
+        </p>
+      </Modal>
+
       {/* On-Demand Format Reference Modal (Read-Only, Zero Auto-Fill Button) */}
       <Modal
         open={guideModalOpen}
-        title={activeGuideSpec.heading}
+        title={
+          enterpriseType === 'hospital'
+            ? FILL_GUIDE_EXAMPLES.hospital.heading
+            : enterpriseType === 'part'
+              ? FILL_GUIDE_EXAMPLES.part.heading
+              : FILL_GUIDE_EXAMPLES.whole.heading
+        }
         onCancel={() => setGuideModalOpen(false)}
         footer={
           <Button onClick={() => setGuideModalOpen(false)}>关闭</Button>
         }
         width={720}
       >
-        <div className="itei-notice-bar" style={{ marginBottom: 16 }}>
-          <span>
-            {activeGuideSpec.disclaimer} {activeGuideSpec.scopeNote}
-          </span>
-        </div>
-
-        <div className="itei-review-group" style={{ marginBottom: 16 }}>
-          <div className="itei-review-group__head">
-            <h3 className="itei-review-group__title">
-              {activeGuideSpec.primaryExample.title}
-            </h3>
-          </div>
-          <table className="itei-review-table">
-            <tbody>
-              <tr>
-                <th scope="row">产品名称</th>
-                <td>{activeGuideSpec.productNameExample}</td>
-              </tr>
-              {activeGuideSpec.productTypeExample ? (
-                <tr>
-                  <th scope="row">产品类型</th>
-                  <td>{activeGuideSpec.productTypeExample}</td>
-                </tr>
-              ) : null}
-              <tr>
-                <th scope="row">所属环节</th>
-                <td>{activeGuideSpec.primaryExample.categoryLabel}</td>
-              </tr>
-              {activeGuideSpec.supportingMachineExample ? (
-                <tr>
-                  <th scope="row">配套整机</th>
-                  <td>{activeGuideSpec.supportingMachineExample}</td>
-                </tr>
-              ) : null}
-              {TECHNICAL_FIELD_DEFS.map((def) => {
-                const sampleVal =
-                  activeGuideSpec.primaryExample.fields[def.key];
-                if (!sampleVal) return null;
-                return (
-                  <tr key={def.key}>
-                    <th scope="row">{def.label}</th>
-                    <td>{sampleVal}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {activeGuideSpec.subformExamples?.map((subEx) => (
-          <div
-            key={subEx.title}
-            className="itei-review-group"
-            style={{ marginBottom: 16 }}
-          >
-            <div className="itei-review-group__head">
-              <h3 className="itei-review-group__title">
-                {subEx.title}（{subEx.categoryLabel}）
-              </h3>
+        {enterpriseType === 'hospital' ? (
+          <>
+            <div className="itei-notice-bar" style={{ marginBottom: 16 }}>
+              <span>
+                {FILL_GUIDE_EXAMPLES.hospital.disclaimer}{' '}
+                {FILL_GUIDE_EXAMPLES.hospital.scopeNote}
+              </span>
             </div>
-            <table className="itei-review-table">
-              <tbody>
-                {TECHNICAL_FIELD_DEFS.map((def) => {
-                  const sampleVal = subEx.fields[def.key];
-                  if (!sampleVal) return null;
-                  return (
+
+            <div className="itei-review-group" style={{ marginBottom: 16 }}>
+              <div className="itei-review-group__head">
+                <h3 className="itei-review-group__title">临床装备需求示例</h3>
+              </div>
+              <table className="itei-review-table">
+                <tbody>
+                  <tr>
+                    <th scope="row">所在单位 / 科室</th>
+                    <td>
+                      {FILL_GUIDE_EXAMPLES.hospital.expertMetaExample.hospitalName}
+                      {' · '}
+                      {FILL_GUIDE_EXAMPLES.hospital.expertMetaExample.department}
+                    </td>
+                  </tr>
+                  {HOSPITAL_DEMAND_FIELD_DEFS.map((def) => (
                     <tr key={def.key}>
                       <th scope="row">{def.label}</th>
-                      <td>{sampleVal}</td>
+                      <td>
+                        {FILL_GUIDE_EXAMPLES.hospital.demandExample[def.key]}
+                      </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ))}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          (() => {
+            const activeGuideSpec =
+              enterpriseType === 'part'
+                ? FILL_GUIDE_EXAMPLES.part
+                : FILL_GUIDE_EXAMPLES.whole;
+            return (
+              <>
+                <div className="itei-notice-bar" style={{ marginBottom: 16 }}>
+                  <span>
+                    {activeGuideSpec.disclaimer} {activeGuideSpec.scopeNote}
+                  </span>
+                </div>
+
+                <div className="itei-review-group" style={{ marginBottom: 16 }}>
+                  <div className="itei-review-group__head">
+                    <h3 className="itei-review-group__title">
+                      {activeGuideSpec.primaryExample.title}
+                    </h3>
+                  </div>
+                  <table className="itei-review-table">
+                    <tbody>
+                      <tr>
+                        <th scope="row">产品名称</th>
+                        <td>{activeGuideSpec.productNameExample}</td>
+                      </tr>
+                      {activeGuideSpec.productTypeExample ? (
+                        <tr>
+                          <th scope="row">产品类型</th>
+                          <td>{activeGuideSpec.productTypeExample}</td>
+                        </tr>
+                      ) : null}
+                      <tr>
+                        <th scope="row">所属环节</th>
+                        <td>{activeGuideSpec.primaryExample.categoryLabel}</td>
+                      </tr>
+                      {activeGuideSpec.supportingMachineExample ? (
+                        <tr>
+                          <th scope="row">配套整机</th>
+                          <td>{activeGuideSpec.supportingMachineExample}</td>
+                        </tr>
+                      ) : null}
+                      {TECHNICAL_FIELD_DEFS.map((def) => {
+                        const sampleVal =
+                          activeGuideSpec.primaryExample.fields[def.key];
+                        if (!sampleVal) return null;
+                        return (
+                          <tr key={def.key}>
+                            <th scope="row">{def.label}</th>
+                            <td>{sampleVal}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {activeGuideSpec.subformExamples?.map((subEx) => (
+                  <div
+                    key={subEx.title}
+                    className="itei-review-group"
+                    style={{ marginBottom: 16 }}
+                  >
+                    <div className="itei-review-group__head">
+                      <h3 className="itei-review-group__title">
+                        {subEx.title}（{subEx.categoryLabel}）
+                      </h3>
+                    </div>
+                    <table className="itei-review-table">
+                      <tbody>
+                        {TECHNICAL_FIELD_DEFS.map((def) => {
+                          const sampleVal = subEx.fields[def.key];
+                          if (!sampleVal) return null;
+                          return (
+                            <tr key={def.key}>
+                              <th scope="row">{def.label}</th>
+                              <td>{sampleVal}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </>
+            );
+          })()
+        )}
       </Modal>
     </AppShell>
   );

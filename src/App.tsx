@@ -8,8 +8,8 @@ import { ITEI_ANTD_THEME } from './theme/antd-theme';
 
 const LazyAdminPage = React.lazy(() => import('./admin/AdminPage'));
 
-const FILL_DOCUMENT_TITLE = '高端医疗装备产品征集';
-const ADMIN_DOCUMENT_TITLE = '管理后台 - 高端医疗装备产品征集';
+const FILL_DOCUMENT_TITLE = '高端医疗装备征集与需求调研';
+const ADMIN_DOCUMENT_TITLE = '管理后台 - 高端医疗装备征集与需求调研';
 
 type AppRoute =
   | { kind: 'admin' }

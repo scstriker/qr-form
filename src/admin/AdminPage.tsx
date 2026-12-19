@@ -17,6 +17,7 @@ import { AnswerDrawer } from './AnswerDrawer';
 import { PublishModal } from './PublishModal';
 import {
   exportAttachmentsZipVolumes,
+  exportHospitalSideExcel,
   exportPartSideExcel,
   exportWholeSideExcel,
   type EnterpriseTypeFilter,
@@ -35,9 +36,16 @@ function formatBytesText(bytes: number): string {
 
 function resolveEnterpriseName(row: AdminSubmissionRow): string {
   if (isMedicalSubmissionAnswers(row.answers)) {
+    if (row.answers.enterpriseType === 'hospital') {
+      return row.answers.hospitalName || '—';
+    }
     return row.answers.enterprise || '—';
   }
-  const raw = row.answers.enterprise ?? row.answers.enterpriseName ?? row.answers.companyName;
+  const raw =
+    row.answers.enterprise ??
+    row.answers.hospitalName ??
+    row.answers.enterpriseName ??
+    row.answers.companyName;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : '—';
 }
 
@@ -45,15 +53,23 @@ function resolveEnterpriseTypeLabel(row: AdminSubmissionRow): string {
   const rawType = row.answers.enterpriseType;
   if (rawType === 'whole') return '整机企业';
   if (rawType === 'part') return '零部件企业';
+  if (rawType === 'hospital') return '医疗机构';
   return '历史记录';
 }
 
 function resolveContactCell(row: AdminSubmissionRow): string {
   if (isMedicalSubmissionAnswers(row.answers)) {
+    if (row.answers.enterpriseType === 'hospital') {
+      return `${row.answers.expertName}（${row.answers.phone}）`;
+    }
     return `${row.answers.contactName}（${row.answers.phone}）`;
   }
   const name =
-    typeof row.answers.contactName === 'string' ? row.answers.contactName.trim() : '';
+    typeof row.answers.contactName === 'string'
+      ? row.answers.contactName.trim()
+      : typeof row.answers.expertName === 'string'
+        ? row.answers.expertName.trim()
+        : '';
   const phone = typeof row.answers.phone === 'string' ? row.answers.phone.trim() : '';
   if (name && phone) return `${name}（${phone}）`;
   return name || phone || '—';
@@ -64,6 +80,14 @@ function resolveProductSummary(row: AdminSubmissionRow): {
   secondary: string | null;
 } {
   if (isMedicalSubmissionAnswers(row.answers)) {
+    if (row.answers.enterpriseType === 'hospital') {
+      const firstEq = row.answers.demands[0]?.equipmentName || '—';
+      const total = row.answers.demands.length;
+      return {
+        primary: total > 1 ? `${firstEq} 等 ${total} 项` : firstEq,
+        secondary: `${row.answers.department} · ${row.answers.title}`,
+      };
+    }
     if (row.answers.enterpriseType === 'whole') {
       return {
         primary: row.answers.productName,
@@ -107,6 +131,7 @@ export function AdminPage(): React.ReactElement {
 
   const [exportingWhole, setExportingWhole] = useState<boolean>(false);
   const [exportingPart, setExportingPart] = useState<boolean>(false);
+  const [exportingHospital, setExportingHospital] = useState<boolean>(false);
   const [exportingZip, setExportingZip] = useState<boolean>(false);
   const [cleaningOrphans, setCleaningOrphans] = useState<boolean>(false);
 
@@ -129,7 +154,11 @@ export function AdminPage(): React.ReactElement {
         if (targetQuery.trim()) {
           params.set('q', targetQuery.trim());
         }
-        if (targetEnterpriseType === 'whole' || targetEnterpriseType === 'part') {
+        if (
+          targetEnterpriseType === 'whole' ||
+          targetEnterpriseType === 'part' ||
+          targetEnterpriseType === 'hospital'
+        ) {
           params.set('enterpriseType', targetEnterpriseType);
         }
 
@@ -211,7 +240,11 @@ export function AdminPage(): React.ReactElement {
       if (appliedQuery.trim()) {
         params.set('q', appliedQuery.trim());
       }
-      if (enterpriseType === 'whole' || enterpriseType === 'part') {
+      if (
+        enterpriseType === 'whole' ||
+        enterpriseType === 'part' ||
+        enterpriseType === 'hospital'
+      ) {
         params.set('enterpriseType', enterpriseType);
       }
 
@@ -300,7 +333,8 @@ export function AdminPage(): React.ReactElement {
     }
   };
 
-  const isAnyExportBusy = exportingWhole || exportingPart || exportingZip;
+  const isAnyExportBusy =
+    exportingWhole || exportingPart || exportingHospital || exportingZip;
 
   const handleExportWhole = async () => {
     if (isAnyExportBusy) return;
@@ -348,12 +382,35 @@ export function AdminPage(): React.ReactElement {
     }
   };
 
+  const handleExportHospital = async () => {
+    if (isAnyExportBusy) return;
+    setExportingHospital(true);
+    try {
+      const result = await exportHospitalSideExcel({
+        status: viewStatus,
+        q: appliedQuery,
+        onProgress: (msg) => setStatusNotice(msg),
+      });
+      if (result.submissionCount === 0) {
+        setStatusNotice('当前筛选条件下无医院侧记录');
+      } else {
+        setStatusNotice(
+          `导出完成：${result.fileName}（${result.submissionCount} 份医院提交，展开 ${result.rowCount} 行）`,
+        );
+      }
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : '错误：导出医院侧 Excel 失败');
+    } finally {
+      setExportingHospital(false);
+    }
+  };
+
   const handleExportZip = async () => {
     if (isAnyExportBusy) return;
     setExportingZip(true);
     try {
       const result = await exportAttachmentsZipVolumes({
-        slug: overview?.config.slug ?? '高端医疗装备产品征集',
+        slug: overview?.config.slug ?? '高端医疗装备征集与需求调研',
         status: viewStatus,
         q: appliedQuery,
         enterpriseType,
@@ -427,7 +484,7 @@ export function AdminPage(): React.ReactElement {
         ),
       },
       {
-        title: '企业名称',
+        title: '填报单位',
         key: 'enterprise',
         width: 220,
         ellipsis: { showTitle: true },
@@ -441,7 +498,7 @@ export function AdminPage(): React.ReactElement {
         },
       },
       {
-        title: '企业类型',
+        title: '填报主体',
         key: 'enterpriseType',
         width: 112,
         render: (_: unknown, row: AdminSubmissionRow) => {
@@ -458,17 +515,17 @@ export function AdminPage(): React.ReactElement {
         },
       },
       {
-        title: '联系人',
+        title: '联系人 / 专家',
         key: 'contact',
-        width: 176,
+        width: 184,
         render: (_: unknown, row: AdminSubmissionRow) => (
           <span className="tabular-nums">{resolveContactCell(row)}</span>
         ),
       },
       {
-        title: '申报产品',
+        title: '申报产品 / 攻关装备',
         key: 'product',
-        width: 240,
+        width: 248,
         render: (_: unknown, row: AdminSubmissionRow) => {
           const info = resolveProductSummary(row);
           return (
@@ -581,7 +638,7 @@ export function AdminPage(): React.ReactElement {
 
   return (
     <AppShell
-      title="高端医疗装备产品征集 · 管理后台"
+      title="高端医疗装备征集与需求调研 · 管理后台"
       variant="admin"
       headerActions={
         <>
@@ -750,7 +807,7 @@ export function AdminPage(): React.ReactElement {
             </div>
           )}
 
-          {/* 3. 状态筛选、企业类型筛选、关键词检索与双独立 Excel 导出工具栏 */}
+          {/* 3. 状态筛选、填报主体筛选、关键词检索与三独立 Excel 导出工具栏 */}
           <div className="itei-admin-toolbar">
             <div className="itei-admin-toolbar__filters">
               <Radio.Group
@@ -772,16 +829,17 @@ export function AdminPage(): React.ReactElement {
                 <Radio.Button value="all">全部类型</Radio.Button>
                 <Radio.Button value="whole">整机企业</Radio.Button>
                 <Radio.Button value="part">零部件企业</Radio.Button>
+                <Radio.Button value="hospital">医疗机构</Radio.Button>
               </Radio.Group>
 
               <Input.Search
                 allowClear
-                placeholder="检索企业名称、产品名称、联系人、手机号或回执号"
+                placeholder="检索单位名称、科室、产品/装备、联系人或回执号"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onSearch={(val) => setAppliedQuery(val.trim())}
                 onClear={() => setAppliedQuery('')}
-                style={{ width: 320 }}
+                style={{ width: 300 }}
               />
             </div>
 
@@ -820,6 +878,15 @@ export function AdminPage(): React.ReactElement {
                 onClick={() => void handleExportPart()}
               >
                 导出部件侧
+              </Button>
+
+              <Button
+                type="primary"
+                loading={exportingHospital}
+                disabled={isAnyExportBusy && !exportingHospital}
+                onClick={() => void handleExportHospital()}
+              >
+                导出医院侧
               </Button>
 
               <Button

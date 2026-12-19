@@ -1,5 +1,5 @@
 /**
- * ITEIForm — 高端医疗装备产品征集 前后端共享核心 Schema 与 API DTO 类型契约
+ * ITEIForm — 高端医疗装备征集与需求调研 前后端共享核心 Schema 与 API DTO 类型契约
  */
 
 export type FieldType =
@@ -54,7 +54,7 @@ export interface FieldSchema {
   maxSizeMB?: number;
   /** 管理端在线汇总表与导出 Excel 的列标题 */
   excelColumn: string;
-  /** 是否为主标识列（如企业名称），用于打包附件自动命名与附件索引表 */
+  /** 是否为主标识列（如企业名称/所在单位），用于打包附件自动命名与附件索引表 */
   isPrimaryLabel?: boolean;
 }
 
@@ -108,11 +108,13 @@ export interface SubmitPayload {
 export type NormalizedAnswerValue = string | number | string[] | null;
 
 /* ==========================================================================
- * 高端医疗装备产品征集专属嵌套分支类型契约 (medical-equip-v1)
- * 采用封闭对象类型定义，确保同时满足严格字段类型检查与 Record<string, unknown> 赋值兼容
+ * 高端医疗装备征集与需求调研专属多主体分支类型契约 (medical-equip-v1)
+ * - 企业侧产品征集：'whole'（整机企业）、'part'（零部件企业）
+ * - 医院侧需求调研：'hospital'（医疗机构临床专家，对应《高端医疗装备需求调研表.xlsx》）
  * ========================================================================== */
 
-export type EnterpriseType = 'whole' | 'part';
+export type EnterpriseType = 'whole' | 'part' | 'hospital';
+export type RespondentType = EnterpriseType;
 
 export type ProductType = '短板产品' | '创新产品';
 
@@ -147,12 +149,59 @@ export type WholeSubformItem = TechnicalFields & {
   category: MedicalCategory;
 };
 
-export type Step1RegistrationData = {
-  enterpriseType: EnterpriseType;
+export type HospitalEquipmentOrigin =
+  | '进口'
+  | '国产'
+  | '进口与国产兼有'
+  | '暂未配置';
+
+export type HospitalTrialWillingness = '愿意' | '视情况而定' | '不愿意';
+
+export type HospitalDemandFieldKey =
+  | 'equipmentName'
+  | 'targetDisease'
+  | 'currentOrigin'
+  | 'brandAndYear'
+  | 'existingProblems'
+  | 'futureRequirements'
+  | 'willingToTrial';
+
+export type HospitalDemandItem = {
+  /** G1: 您认为哪些高端医疗装备还需要攻关（一个装备按照一行填写） */
+  equipmentName: string;
+  /** H1: 解决何种重大疾病？ */
+  targetDisease: string;
+  /** I1: 您当前使用的装备是进口还是国产 */
+  currentOrigin: HospitalEquipmentOrigin;
+  /** J1: 品牌及装机年份（当 currentOrigin === '暂未配置' 时选填，标准化为 ''） */
+  brandAndYear: string;
+  /** K1: 该装备存在哪些问题（当 currentOrigin === '暂未配置' 时选填，标准化为 ''） */
+  existingProblems: string;
+  /** L1: 对未来攻关的高端医疗装备具体功能和性能要求 */
+  futureRequirements: string;
+  /** M1: 装备攻关后是否愿意在临床上试用及推广 */
+  willingToTrial: HospitalTrialWillingness;
+};
+
+export type EnterpriseStep1RegistrationData = {
+  enterpriseType: 'whole' | 'part';
   enterprise: string;
   contactName: string;
   phone: string;
 };
+
+export type HospitalStep1RegistrationData = {
+  enterpriseType: 'hospital';
+  hospitalName: string;
+  department: string;
+  expertName: string;
+  title: string;
+  phone: string;
+};
+
+export type Step1RegistrationData =
+  | EnterpriseStep1RegistrationData
+  | HospitalStep1RegistrationData;
 
 export type WholeSubmissionAnswers = {
   templateVersion: 'medical-equip-v1';
@@ -178,7 +227,21 @@ export type PartSubmissionAnswers = {
   part: TechnicalFields;
 };
 
-export type MedicalSubmissionAnswers = WholeSubmissionAnswers | PartSubmissionAnswers;
+export type HospitalSubmissionAnswers = {
+  templateVersion: 'medical-equip-v1';
+  enterpriseType: 'hospital';
+  hospitalName: string;
+  department: string;
+  expertName: string;
+  title: string;
+  phone: string;
+  demands: HospitalDemandItem[];
+};
+
+export type MedicalSubmissionAnswers =
+  | WholeSubmissionAnswers
+  | PartSubmissionAnswers
+  | HospitalSubmissionAnswers;
 
 export interface NormalizedSubmitPayload {
   answers: MedicalSubmissionAnswers;
@@ -250,4 +313,5 @@ export interface AdminSubmissionsListResponse {
   items: AdminSubmissionRow[];
   nextCursor: number | null;
   maxSeq: number;
+  hasMore?: boolean;
 }

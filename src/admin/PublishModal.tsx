@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Input, Modal, Space, Switch } from 'antd';
+import { Alert, Button, Input, Modal, Radio, Space, Switch } from 'antd';
 import type { AdminCollectionConfig } from '../../shared/schema-types';
 
 export interface PublishModalProps {
@@ -8,6 +8,19 @@ export interface PublishModalProps {
   onClose: () => void;
   onSaved: (updated: AdminCollectionConfig) => void;
 }
+
+type QrTargetMode = 'unified' | 'hospital' | 'whole' | 'part';
+
+const QR_TARGET_OPTIONS: readonly {
+  value: QrTargetMode;
+  label: string;
+  fileSuffix: string;
+}[] = [
+  { value: 'unified', label: '统一首页', fileSuffix: '统一首页' },
+  { value: 'hospital', label: '医院侧直达', fileSuffix: '医院侧需求调研' },
+  { value: 'whole', label: '整机企业直达', fileSuffix: '整机侧产品征集' },
+  { value: 'part', label: '零部件企业直达', fileSuffix: '部件侧产品征集' },
+] as const;
 
 const BEIJING_OFFSET_SECONDS = 8 * 3600;
 
@@ -96,6 +109,7 @@ export function PublishModal({
   const [isOpenState, setIsOpenState] = useState<boolean>(true);
   const [closesAtInput, setClosesAtInput] = useState<string>('');
   const [noticeInput, setNoticeInput] = useState<string>('');
+  const [qrMode, setQrMode] = useState<QrTargetMode>('unified');
 
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -110,14 +124,19 @@ export function PublishModal({
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : 'https://form.sensor-cloud.org';
-    return `${origin}/f/${encodeURIComponent(config.slug)}`;
-  }, [config?.slug]);
+    const base = `${origin}/f/${encodeURIComponent(config.slug)}`;
+    if (qrMode === 'unified') {
+      return base;
+    }
+    return `${base}?side=${encodeURIComponent(qrMode)}`;
+  }, [config?.slug, qrMode]);
 
   useEffect(() => {
     if (!open || !config) return;
     setIsOpenState(Boolean(config.isOpen));
     setClosesAtInput(epochSecondsToBeijingDatetimeLocal(config.closesAt));
     setNoticeInput(config.notice ?? '');
+    setQrMode('unified');
     setErrorMsg(null);
     setFeedbackMsg(null);
   }, [open, config]);
@@ -172,9 +191,12 @@ export function PublishModal({
 
   const handleDownloadQr = () => {
     if (!qrDataUrl || !config?.slug) return;
+    const suffix =
+      QR_TARGET_OPTIONS.find((item) => item.value === qrMode)?.fileSuffix ??
+      '填报';
     const anchor = document.createElement('a');
     anchor.href = qrDataUrl;
-    anchor.download = `${config.slug}_填报二维码.png`;
+    anchor.download = `${config.slug}_${suffix}_二维码.png`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -246,7 +268,7 @@ export function PublishModal({
       open={open}
       title="收集设置与投放二维码"
       onCancel={onClose}
-      width={660}
+      width={720}
       footer={
         <Space size={12}>
           <Button onClick={onClose} disabled={saving}>
@@ -273,7 +295,7 @@ export function PublishModal({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(256px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(264px, 1fr))',
           gap: 24,
           alignItems: 'start',
         }}
@@ -358,10 +380,23 @@ export function PublishModal({
             gap: 12,
           }}
         >
+          <Radio.Group
+            size="small"
+            optionType="button"
+            value={qrMode}
+            onChange={(e) => setQrMode(e.target.value as QrTargetMode)}
+          >
+            {QR_TARGET_OPTIONS.map((opt) => (
+              <Radio.Button key={opt.value} value={opt.value}>
+                {opt.label}
+              </Radio.Button>
+            ))}
+          </Radio.Group>
+
           <div
             style={{
-              width: 216,
-              height: 216,
+              width: 208,
+              height: 208,
               background: '#ffffff',
               border: '1px solid var(--border)',
               display: 'flex',

@@ -3,11 +3,13 @@ import { Button, Drawer, Space } from 'antd';
 import type {
   AdminSubmissionRow,
   FormTemplate,
+  HospitalDemandItem,
   SubmissionAttachmentItem,
   TechnicalFields,
 } from '../../shared/schema-types';
 import {
   FORM_TEMPLATE,
+  HOSPITAL_DEMAND_FIELD_DEFS,
   TECHNICAL_FIELD_DEFS,
   extractPrimaryLabel,
   isMedicalSubmissionAnswers,
@@ -64,6 +66,15 @@ function renderTechnicalRows(tech: TechnicalFields): React.ReactNode {
     <tr key={def.key}>
       <th scope="row">{def.label}</th>
       <td>{renderTextValue(tech[def.key])}</td>
+    </tr>
+  ));
+}
+
+function renderHospitalDemandRows(item: HospitalDemandItem): React.ReactNode {
+  return HOSPITAL_DEMAND_FIELD_DEFS.map((def) => (
+    <tr key={def.key}>
+      <th scope="row">{def.label}</th>
+      <td>{renderTextValue(item[def.key])}</td>
     </tr>
   ));
 }
@@ -131,9 +142,8 @@ function renderAttachmentRow(att: SubmissionAttachmentItem): React.ReactElement 
 /**
  * Strictly read-only submission detail drawer:
  * - Pure text rendering (`white-space: pre-wrap`), zero HTML injection
- * - Full nested presentation for medical equipment (`whole` + ordered `subforms[]` vs `part`)
+ * - Full nested presentation for whole enterprise, independent part enterprise, and hospital clinical demand survey
  * - Graceful key-value fallback for legacy historical records
- * - Direct ZIP download support in both active and recycle-bin states
  */
 export function AnswerDrawer({
   open,
@@ -155,13 +165,15 @@ export function AnswerDrawer({
     }
   };
 
-  const drawerTitle = row
-    ? `提交编号 ${row.seq} · ${
-        isMedicalSubmissionAnswers(row.answers)
-          ? row.answers.enterprise
-          : extractPrimaryLabel(template, row.answers)
-      }`
-    : '填报详情';
+  const drawerUnitLabel = row
+    ? isMedicalSubmissionAnswers(row.answers)
+      ? row.answers.enterpriseType === 'hospital'
+        ? row.answers.hospitalName
+        : row.answers.enterprise
+      : extractPrimaryLabel(template, row.answers)
+    : '';
+
+  const drawerTitle = row ? `提交编号 ${row.seq} · ${drawerUnitLabel}` : '填报详情';
 
   const sortedFiles = row
     ? [...(row.files ?? [])].sort((a, b) => a.ordinal - b.ordinal)
@@ -229,39 +241,151 @@ export function AnswerDrawer({
             </table>
           </div>
 
-          {/* 2. 业务内容：医疗装备正式结构 vs 旧库历史数据平铺兜底 */}
+          {/* 2. 业务内容：整机企业 / 零部件企业 / 医疗机构 vs 旧库历史数据平铺兜底 */}
           {isMedicalSubmissionAnswers(row.answers) ? (
-            <>
-              <div className="itei-review-group">
-                <div className="itei-review-group__head">
-                  <h3 className="itei-review-group__title">填报信息</h3>
+            row.answers.enterpriseType === 'hospital' ? (
+              <>
+                <div className="itei-review-group">
+                  <div className="itei-review-group__head">
+                    <h3 className="itei-review-group__title">填报专家信息</h3>
+                  </div>
+                  <table className="itei-review-table">
+                    <tbody>
+                      <tr>
+                        <th scope="row">填报主体</th>
+                        <td>医疗机构</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">所在单位</th>
+                        <td>{row.answers.hospitalName}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">临床科室</th>
+                        <td>{row.answers.department}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">专家姓名</th>
+                        <td>{row.answers.expertName}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">职务职称</th>
+                        <td>{row.answers.title}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">联系电话</th>
+                        <td className="tabular-nums">{row.answers.phone}</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-                <table className="itei-review-table">
-                  <tbody>
-                    <tr>
-                      <th scope="row">企业类型</th>
-                      <td>
-                        {row.answers.enterpriseType === 'whole' ? '整机企业' : '零部件企业'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th scope="row">企业名称</th>
-                      <td>{row.answers.enterprise}</td>
-                    </tr>
-                    <tr>
-                      <th scope="row">填报人姓名</th>
-                      <td>{row.answers.contactName}</td>
-                    </tr>
-                    <tr>
-                      <th scope="row">手机号</th>
-                      <td className="tabular-nums">{row.answers.phone}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
 
-              {row.answers.enterpriseType === 'whole' ? (
-                <>
+                {row.answers.demands.map((demand, index) => (
+                  <div key={`demand_${index}`} className="itei-review-group">
+                    <div className="itei-review-group__head">
+                      <h3 className="itei-review-group__title">
+                        攻关装备需求 {index + 1} · {demand.equipmentName}
+                      </h3>
+                    </div>
+                    <table className="itei-review-table">
+                      <tbody>{renderHospitalDemandRows(demand)}</tbody>
+                    </table>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="itei-review-group">
+                  <div className="itei-review-group__head">
+                    <h3 className="itei-review-group__title">填报信息</h3>
+                  </div>
+                  <table className="itei-review-table">
+                    <tbody>
+                      <tr>
+                        <th scope="row">填报主体</th>
+                        <td>
+                          {row.answers.enterpriseType === 'whole'
+                            ? '整机企业'
+                            : '零部件企业'}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">企业名称</th>
+                        <td>{row.answers.enterprise}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">填报人姓名</th>
+                        <td>{row.answers.contactName}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">手机号</th>
+                        <td className="tabular-nums">{row.answers.phone}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {row.answers.enterpriseType === 'whole' ? (
+                  <>
+                    <div className="itei-review-group">
+                      <div className="itei-review-group__head">
+                        <h3 className="itei-review-group__title">主产品信息</h3>
+                      </div>
+                      <table className="itei-review-table">
+                        <tbody>
+                          <tr>
+                            <th scope="row">产品名称</th>
+                            <td>{row.answers.productName}</td>
+                          </tr>
+                          <tr>
+                            <th scope="row">产品类型</th>
+                            <td>{row.answers.productType}</td>
+                          </tr>
+                          <tr>
+                            <th scope="row">所属环节</th>
+                            <td>整机</td>
+                          </tr>
+                          {renderTechnicalRows(row.answers.whole)}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {row.answers.subforms.length > 0 ? (
+                      row.answers.subforms.map((sub, index) => (
+                        <div key={`subform_${index}`} className="itei-review-group">
+                          <div className="itei-review-group__head">
+                            <h3 className="itei-review-group__title">
+                              配套部件 {index + 1} · {sub.category}
+                            </h3>
+                          </div>
+                          <table className="itei-review-table">
+                            <tbody>
+                              <tr>
+                                <th scope="row">所属环节</th>
+                                <td>{sub.category}</td>
+                              </tr>
+                              {renderTechnicalRows(sub)}
+                            </tbody>
+                          </table>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="itei-review-group">
+                        <table className="itei-review-table">
+                          <tbody>
+                            <tr>
+                              <th scope="row">配套部件</th>
+                              <td>
+                                <span style={{ color: 'var(--ink-muted)' }}>
+                                  无配套部件
+                                </span>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                ) : (
                   <div className="itei-review-group">
                     <div className="itei-review-group__head">
                       <h3 className="itei-review-group__title">主产品信息</h3>
@@ -273,77 +397,20 @@ export function AnswerDrawer({
                           <td>{row.answers.productName}</td>
                         </tr>
                         <tr>
-                          <th scope="row">产品类型</th>
-                          <td>{row.answers.productType}</td>
+                          <th scope="row">所属环节</th>
+                          <td>{row.answers.category}</td>
                         </tr>
                         <tr>
-                          <th scope="row">所属环节</th>
-                          <td>整机</td>
+                          <th scope="row">配套整机</th>
+                          <td>{renderTextValue(row.answers.supportingMachine)}</td>
                         </tr>
-                        {renderTechnicalRows(row.answers.whole)}
+                        {renderTechnicalRows(row.answers.part)}
                       </tbody>
                     </table>
                   </div>
-
-                  {row.answers.subforms.length > 0 ? (
-                    row.answers.subforms.map((sub, index) => (
-                      <div key={`subform_${index}`} className="itei-review-group">
-                        <div className="itei-review-group__head">
-                          <h3 className="itei-review-group__title">
-                            配套部件 {index + 1} · {sub.category}
-                          </h3>
-                        </div>
-                        <table className="itei-review-table">
-                          <tbody>
-                            <tr>
-                              <th scope="row">所属环节</th>
-                              <td>{sub.category}</td>
-                            </tr>
-                            {renderTechnicalRows(sub)}
-                          </tbody>
-                        </table>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="itei-review-group">
-                      <table className="itei-review-table">
-                        <tbody>
-                          <tr>
-                            <th scope="row">配套部件</th>
-                            <td>
-                              <span style={{ color: 'var(--ink-muted)' }}>无配套部件</span>
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="itei-review-group">
-                  <div className="itei-review-group__head">
-                    <h3 className="itei-review-group__title">主产品信息</h3>
-                  </div>
-                  <table className="itei-review-table">
-                    <tbody>
-                      <tr>
-                        <th scope="row">产品名称</th>
-                        <td>{row.answers.productName}</td>
-                      </tr>
-                      <tr>
-                        <th scope="row">所属环节</th>
-                        <td>{row.answers.category}</td>
-                      </tr>
-                      <tr>
-                        <th scope="row">配套整机</th>
-                        <td>{renderTextValue(row.answers.supportingMachine)}</td>
-                      </tr>
-                      {renderTechnicalRows(row.answers.part)}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
+                )}
+              </>
+            )
           ) : (
             <div className="itei-review-group">
               <div className="itei-review-group__head">
@@ -382,21 +449,25 @@ export function AnswerDrawer({
             </div>
           )}
 
-          {/* 3. 附件区域 */}
-          <div className="itei-review-group" style={{ marginBottom: 0 }}>
-            <div className="itei-review-group__head">
-              <h3 className="itei-review-group__title">证明材料附件</h3>
+          {/* 3. 附件区域（仅企业侧或含历史附件时展示） */}
+          {(!isMedicalSubmissionAnswers(row.answers) ||
+            row.answers.enterpriseType !== 'hospital' ||
+            sortedFiles.length > 0) && (
+            <div className="itei-review-group" style={{ marginBottom: 0 }}>
+              <div className="itei-review-group__head">
+                <h3 className="itei-review-group__title">证明材料附件</h3>
+              </div>
+              <div style={{ padding: 14 }}>
+                {sortedFiles.length > 0 ? (
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    {sortedFiles.map(renderAttachmentRow)}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 14, color: 'var(--ink-muted)' }}>无</div>
+                )}
+              </div>
             </div>
-            <div style={{ padding: 14 }}>
-              {sortedFiles.length > 0 ? (
-                <div style={{ display: 'grid', gap: 10 }}>
-                  {sortedFiles.map(renderAttachmentRow)}
-                </div>
-              ) : (
-                <div style={{ fontSize: 14, color: 'var(--ink-muted)' }}>无</div>
-              )}
-            </div>
-          </div>
+          )}
         </div>
       )}
     </Drawer>

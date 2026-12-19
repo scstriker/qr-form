@@ -1442,3 +1442,128 @@ table.itei-review-table {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* 10. Homepage Dual-Track Entry Selector (Enterprise Product Collection vs Hospital Demand Survey) */
+.itei-channel-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 2px;
+}
+
+.itei-channel-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.itei-channel-group__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 700;
+  color: var(--brand-navy);
+  letter-spacing: 0.01em;
+}
+
+.itei-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.itei-channel-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.itei-channel-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  cursor: pointer;
+  box-shadow: none;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.itei-channel-card:hover:not(.is-disabled) {
+  border-color: var(--brand-navy);
+  background-color: #f8fbfe;
+}
+
+.itei-channel-card.is-selected {
+  border-color: var(--brand-navy);
+  background-color: #f2f7fc;
+  box-shadow: inset 3px 0 0 var(--brand-navy);
+}
+
+.itei-channel-card.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.itei-channel-card input[type="radio"] {
+  margin: 4px 0 0 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--brand-navy);
+  cursor: inherit;
+}
+
+.itei-channel-card__content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.itei-channel-card__title {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.itei-channel-card.is-selected .itei-channel-card__title {
+  color: var(--brand-navy);
+}
+
+.itei-channel-card__desc {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  word-break: break-word;
+}
+
+.itei-channel-placeholder {
+  padding: 14px 16px;
+  border: 1px dashed var(--border-strong);
+  background-color: var(--surface-sunken);
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+@media (max-width: 767px) {
+  .itei-channel-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -374,7 +374,11 @@ export function createAdminRoutes(): Hono<{
     let enterpriseTypeFilter: 'all' | EnterpriseType;
     if (rawEnterpriseType === '' || rawEnterpriseType === 'all') {
       enterpriseTypeFilter = 'all';
-    } else if (rawEnterpriseType === 'whole' || rawEnterpriseType === 'part') {
+    } else if (
+      rawEnterpriseType === 'whole' ||
+      rawEnterpriseType === 'part' ||
+      rawEnterpriseType === 'hospital'
+    ) {
       enterpriseTypeFilter = rawEnterpriseType;
     } else {
       return c.json(

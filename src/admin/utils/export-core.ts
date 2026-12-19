@@ -12,8 +12,47 @@ export const ATTACHMENT_SHEET_NAME = '附件索引' as const;
 
 export const WHOLE_EXCEL_FILENAME = '高端医疗装备产品征集表-整机侧.xlsx' as const;
 export const PART_EXCEL_FILENAME = '高端医疗装备产品征集表-部件侧.xlsx' as const;
+export const HOSPITAL_EXCEL_FILENAME = '高端医疗装备需求调研表.xlsx' as const;
 
-export type MedicalEnterpriseType = 'whole' | 'part';
+export type MedicalEnterpriseType = 'whole' | 'part' | 'hospital';
+
+export const HOSPITAL_DEMAND_KEYS = [
+  'equipmentName',
+  'targetDisease',
+  'currentOrigin',
+  'brandAndYear',
+  'existingProblems',
+  'futureRequirements',
+  'willingToTrial',
+] as const;
+
+export const HOSPITAL_DEMAND_COLUMNS = [
+  '您认为哪些高端医疗装备还需要攻关（一个装备按照一行填写）',
+  '解决何种重大疾病？',
+  '您当前使用的装备是进口还是国产',
+  '品牌及装机年份',
+  '该装备存在哪些问题',
+  '对未来攻关的高端医疗装备具体功能和性能要求',
+  '装备攻关后是否愿意在临床上试用及推广',
+] as const;
+
+/**
+ * 医院侧导出《高端医疗装备需求调研表.xlsx》列头：
+ * 前 13 列（A1:M1）与原表《高端医疗装备需求调研表.xlsx》Sheet1 第 1 行逐字逐列 100% 一致，
+ * 第 14~16 列（N1:P1）附加提交编号、回执号与提交时间（北京时间）供溯源审计。
+ */
+export const HOSPITAL_SUMMARY_COLUMNS = [
+  '序号',
+  '所在单位',
+  '临床科室',
+  '专家姓名',
+  '职务职称',
+  '联系电话',
+  ...HOSPITAL_DEMAND_COLUMNS,
+  '提交编号',
+  '回执号',
+  '提交时间（北京时间）',
+] as const;
 
 export const MEDICAL_TECH_KEYS = [
   'techItem',
@@ -136,7 +175,10 @@ export interface MedicalAttachmentIndexRow {
 
 export interface MedicalWorkbookModel {
   side: MedicalEnterpriseType;
-  fileName: typeof WHOLE_EXCEL_FILENAME | typeof PART_EXCEL_FILENAME;
+  fileName:
+    | typeof WHOLE_EXCEL_FILENAME
+    | typeof PART_EXCEL_FILENAME
+    | typeof HOSPITAL_EXCEL_FILENAME;
   submissionCount: number;
   summarySheet: {
     name: typeof SUMMARY_SHEET_NAME;
@@ -415,7 +457,7 @@ export function parseMedicalEnterpriseType(
 ): MedicalEnterpriseType | null {
   if (!isPlainRecord(answers)) return null;
   const raw = answers.enterpriseType;
-  if (raw === 'whole' || raw === 'part') {
+  if (raw === 'whole' || raw === 'part' || raw === 'hospital') {
     return raw;
   }
   return null;
@@ -439,8 +481,13 @@ function pickRecordString(
 }
 
 function extractEnterpriseNameRaw(answers: Record<string, unknown>): string {
-  // 标准入库键为 'enterprise'（shared/validator.ts 严格要求，拒绝多余键），向后兼容别名仅作降级兜底
-  return pickRecordString(answers, ['enterprise', 'enterpriseName', 'companyName']);
+  // 企业侧入库键为 'enterprise'，医院侧为 'hospitalName'，向后兼容别名仅作降级兜底
+  return pickRecordString(answers, [
+    'enterprise',
+    'hospitalName',
+    'enterpriseName',
+    'companyName',
+  ]);
 }
 
 function extractContactNameRaw(answers: Record<string, unknown>): string {
@@ -542,7 +589,11 @@ export function buildMedicalWorkbookModel(
   );
 
   const summaryColumns: string[] =
-    side === 'whole' ? [...WHOLE_SUMMARY_COLUMNS] : [...PART_SUMMARY_COLUMNS];
+    side === 'whole'
+      ? [...WHOLE_SUMMARY_COLUMNS]
+      : side === 'part'
+        ? [...PART_SUMMARY_COLUMNS]
+        : [...HOSPITAL_SUMMARY_COLUMNS];
 
   const attachmentColumns: MedicalAttachmentSheetColumns = [
     ...MEDICAL_ATTACHMENT_COLUMNS,
@@ -550,6 +601,7 @@ export function buildMedicalWorkbookModel(
 
   const summaryRows: MedicalSummarySheetRow[] = [];
   const attachmentRows: MedicalAttachmentIndexRow[] = [];
+  let hospitalRowIndex = 0;
 
   for (const row of qualifyingRows) {
     const answers = isPlainRecord(row.answers) ? row.answers : {};
@@ -560,6 +612,85 @@ export function buildMedicalWorkbookModel(
     const contactName = sanitizeExcelText(extractContactNameRaw(answers));
     const phone = sanitizeExcelText(extractPhoneRaw(answers));
     const productName = sanitizeExcelText(extractProductNameRaw(answers));
+
+    if (side === 'hospital') {
+      const hospitalName = sanitizeExcelText(
+        pickRecordString(answers, ['hospitalName', 'enterprise']),
+      );
+      const department = sanitizeExcelText(pickRecordString(answers, ['department']));
+      const expertName = sanitizeExcelText(
+        pickRecordString(answers, ['expertName', 'contactName']),
+      );
+      const title = sanitizeExcelText(pickRecordString(answers, ['title']));
+      const rawDemands = Array.isArray(answers.demands) ? answers.demands : [];
+
+      for (const rawDemand of rawDemands) {
+        if (!isPlainRecord(rawDemand)) continue;
+        hospitalRowIndex += 1;
+        const equipmentName = sanitizeExcelText(
+          pickRecordString(rawDemand, ['equipmentName']),
+        );
+        const demandCells: SummaryCellDescriptor[] = HOSPITAL_DEMAND_KEYS.map(
+          (dKey, dIdx) => ({
+            key: dKey,
+            column: HOSPITAL_DEMAND_COLUMNS[dIdx]!,
+            kind: 'string',
+            value: sanitizeExcelText(pickRecordString(rawDemand, [dKey])),
+            wrapText:
+              dKey !== 'currentOrigin' && dKey !== 'willingToTrial',
+          }),
+        );
+
+        const cells: SummaryCellDescriptor[] = [
+          { key: 'rowOrder', column: '序号', kind: 'number', value: hospitalRowIndex },
+          {
+            key: 'hospitalName',
+            column: '所在单位',
+            kind: 'string',
+            value: hospitalName,
+            wrapText: true,
+          },
+          {
+            key: 'department',
+            column: '临床科室',
+            kind: 'string',
+            value: department,
+            wrapText: true,
+          },
+          { key: 'expertName', column: '专家姓名', kind: 'string', value: expertName },
+          {
+            key: 'title',
+            column: '职务职称',
+            kind: 'string',
+            value: title,
+            wrapText: true,
+          },
+          { key: 'phone', column: '联系电话', kind: 'string', value: phone },
+          ...demandCells,
+          { key: 'seq', column: '提交编号', kind: 'number', value: seq },
+          { key: 'receipt', column: '回执号', kind: 'string', value: receipt },
+          {
+            key: 'submittedAt',
+            column: '提交时间（北京时间）',
+            kind: 'string',
+            value: submittedAt,
+          },
+        ];
+
+        summaryRows.push({
+          seq,
+          receipt,
+          submittedAt,
+          enterpriseName: hospitalName,
+          contactName: expertName,
+          phone,
+          productName: equipmentName,
+          values: cells.map((c) => c.value),
+          cells,
+        });
+      }
+      continue;
+    }
 
     if (side === 'whole') {
       const productType = sanitizeExcelText(extractProductTypeRaw(answers));
@@ -721,7 +852,12 @@ export function buildMedicalWorkbookModel(
 
   return {
     side,
-    fileName: side === 'whole' ? WHOLE_EXCEL_FILENAME : PART_EXCEL_FILENAME,
+    fileName:
+      side === 'whole'
+        ? WHOLE_EXCEL_FILENAME
+        : side === 'part'
+          ? PART_EXCEL_FILENAME
+          : HOSPITAL_EXCEL_FILENAME,
     submissionCount: qualifyingRows.length,
     summarySheet: {
       name: SUMMARY_SHEET_NAME,
@@ -750,6 +886,14 @@ export function buildPartWorkbookModel(
   options?: BuildMedicalWorkbookOptions,
 ): MedicalWorkbookModel {
   return buildMedicalWorkbookModel('part', rows, originUrl, options);
+}
+
+export function buildHospitalWorkbookModel(
+  rows: readonly AdminSubmissionRow[],
+  originUrl: string,
+  options?: BuildMedicalWorkbookOptions,
+): MedicalWorkbookModel {
+  return buildMedicalWorkbookModel('hospital', rows, originUrl, options);
 }
 
 function splitNameAndExtension(name: string): { stem: string; ext: string } {
@@ -845,7 +989,8 @@ export function buildMedicalZipArchiveEntries(
     const side = parseMedicalEnterpriseType(row.answers);
     if (sideFilter === 'whole') return side === 'whole';
     if (sideFilter === 'part') return side === 'part';
-    if (enforceMedical) return side === 'whole' || side === 'part';
+    if (sideFilter === 'hospital') return side === 'hospital';
+    if (enforceMedical) return side === 'whole' || side === 'part' || side === 'hospital';
     return true;
   });
 

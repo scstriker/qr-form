@@ -912,7 +912,7 @@ describe('Batch 2-B: Admin 5GB Quota Metrics, Pre-Pagination Type Filter, 24h At
       expect(overview.totalActive).toBe(2);
       expect(overview.usedBytes).toBe(legacyPdfBytes.byteLength + 35_000_000);
       expect(overview.reservedBytes).toBe(0);
-      expect(overview.config.title).toBe('高端医疗装备产品征集');
+      expect(overview.config.title).toBe('高端医疗装备征集与需求调研');
 
       const allList = (await (
         await app.fetch(

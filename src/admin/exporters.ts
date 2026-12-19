@@ -5,6 +5,7 @@ import type {
 } from '../../shared/schema-types';
 import {
   ATTACHMENT_SHEET_NAME,
+  HOSPITAL_EXCEL_FILENAME,
   PART_EXCEL_FILENAME,
   SUMMARY_SHEET_NAME,
   WHOLE_EXCEL_FILENAME,
@@ -55,7 +56,10 @@ export interface ExportMedicalSideExcelOptions {
 
 export interface ExportMedicalSideExcelResult {
   side: MedicalEnterpriseType;
-  fileName: typeof WHOLE_EXCEL_FILENAME | typeof PART_EXCEL_FILENAME;
+  fileName:
+    | typeof WHOLE_EXCEL_FILENAME
+    | typeof PART_EXCEL_FILENAME
+    | typeof HOSPITAL_EXCEL_FILENAME;
   submissionCount: number;
   rowCount: number;
   attachmentCount: number;
@@ -166,7 +170,11 @@ export async function fetchAllMatchingSubmissions(
     if (trimmedQuery.length > 0) {
       params.set('q', trimmedQuery);
     }
-    if (enterpriseType === 'whole' || enterpriseType === 'part') {
+    if (
+      enterpriseType === 'whole' ||
+      enterpriseType === 'part' ||
+      enterpriseType === 'hospital'
+    ) {
       params.set('enterpriseType', enterpriseType);
     }
     if (pageIndex > 0 && pinnedMaxSeq !== null) {
@@ -202,7 +210,11 @@ export async function fetchAllMatchingSubmissions(
     for (const row of pageItems) {
       if (row.status !== targetStatus) continue;
       if (pinnedMaxSeq !== null && row.seq > pinnedMaxSeq) continue;
-      if (enterpriseType === 'whole' || enterpriseType === 'part') {
+      if (
+        enterpriseType === 'whole' ||
+        enterpriseType === 'part' ||
+        enterpriseType === 'hospital'
+      ) {
         if (parseMedicalEnterpriseType(row.answers) !== enterpriseType) continue;
       }
       collectedBySeq.set(row.seq, row);
@@ -295,7 +307,15 @@ export async function generateMedicalSideXlsxBytes(
 
   const fixedWidthsWhole = [10, 22, 22, 28, 14, 16, 26, 16, 16];
   const fixedWidthsPart = [10, 22, 22, 28, 14, 16, 26, 16, 26];
-  const baseWidths = side === 'whole' ? fixedWidthsWhole : fixedWidthsPart;
+  const fixedWidthsHospital = [
+    8, 28, 20, 14, 18, 18, 34, 28, 22, 24, 34, 38, 24, 10, 22, 22,
+  ];
+  const baseWidths =
+    side === 'whole'
+      ? fixedWidthsWhole
+      : side === 'part'
+        ? fixedWidthsPart
+        : fixedWidthsHospital;
 
   summaryWs.columns = model.summarySheet.columns.map((colTitle, idx) => ({
     header: colTitle,
@@ -338,6 +358,11 @@ export async function generateMedicalSideXlsxBytes(
         };
       }
     });
+  }
+
+  if (side === 'hospital') {
+    const buffer = await workbook.xlsx.writeBuffer();
+    return new Uint8Array(buffer as ArrayBuffer);
   }
 
   // Sheet 2: 附件索引（8 列，仅含本侧本批答卷关联附件）
@@ -422,7 +447,7 @@ async function exportMedicalSideExcelInternal(
 ): Promise<ExportMedicalSideExcelResult> {
   const targetStatus: SubmissionStatus = options?.status ?? 'active';
   const includeDeleted = targetStatus === 'deleted';
-  const sideLabel = side === 'whole' ? '整机侧' : '部件侧';
+  const sideLabel = side === 'whole' ? '整机侧' : side === 'part' ? '部件侧' : '医院侧';
 
   options?.onProgress?.(`正在读取${sideLabel}提交记录...`);
   const rows = await fetchAllMatchingSubmissions({
@@ -470,6 +495,15 @@ export async function exportPartSideExcel(
   options?: ExportMedicalSideExcelOptions,
 ): Promise<ExportMedicalSideExcelResult> {
   return exportMedicalSideExcelInternal('part', options);
+}
+
+/**
+ * 拉取医院侧临床需求调研记录（`enterpriseType=hospital` + `maxSeq` 快照锚定）并触发下载 `高端医疗装备需求调研表.xlsx`
+ */
+export async function exportHospitalSideExcel(
+  options?: ExportMedicalSideExcelOptions,
+): Promise<ExportMedicalSideExcelResult> {
+  return exportMedicalSideExcelInternal('hospital', options);
 }
 
 /**

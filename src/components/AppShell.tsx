@@ -9,7 +9,7 @@ export interface AppShellNavItem {
 }
 
 export interface AppShellProps {
-  /** Page title; in 'form' mode defaults/locks to "高端医疗装备产品征集" (except 404 route) */
+  /** Page title; defaults to "高端医疗装备征集与需求调研" in form mode and honors explicit channel titles */
   title?: string;
   variant?: 'form' | 'admin';
   /** Deprecated decorative banner toggle; always suppressed in 'form' mode */
@@ -28,8 +28,8 @@ export interface AppShellProps {
   children: React.ReactNode;
 }
 
-const DEFAULT_FORM_TITLE = '高端医疗装备产品征集';
-const DEFAULT_ADMIN_TITLE = '高端医疗装备产品征集 · 管理工作台';
+const DEFAULT_FORM_TITLE = '高端医疗装备征集与需求调研';
+const DEFAULT_ADMIN_TITLE = '高端医疗装备征集与需求调研 · 管理后台';
 
 export const AppShell: React.FC<AppShellProps> = ({
   title,
@@ -46,9 +46,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const resolvedTitle =
     variant === 'form'
-      ? title === '页面不存在'
-        ? '页面不存在'
-        : DEFAULT_FORM_TITLE
+      ? title?.trim() || DEFAULT_FORM_TITLE
       : title?.trim() || DEFAULT_ADMIN_TITLE;
 
   const resolvedActions = headerActions ?? actions;
@@ -137,26 +135,27 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </nav>
         )}
-      </div>
-
-      {subHeader ? (
-        <div className="itei-subheader">
-          <div
-            className={`itei-subheader__inner ${
-              variant === 'admin'
-                ? 'itei-subheader__inner--admin'
-                : 'itei-subheader__inner--form'
-            }`}
-          >
-            {subHeader}
+        {subHeader ? (
+          <div className="itei-subheader">
+            <div
+              className={`itei-subheader__inner ${
+                variant === 'admin'
+                  ? 'itei-subheader__inner--admin'
+                  : 'itei-subheader__inner--form'
+              }`}
+            >
+              {subHeader}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       <main className="itei-main">
         <div
           className={`itei-container ${
-            variant === 'admin' ? 'itei-container--admin' : 'itei-container--form'
+            variant === 'admin'
+              ? 'itei-container--admin'
+              : 'itei-container--form'
           }`}
         >
           {notice}
@@ -164,7 +163,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       </main>
 
-      {variant !== 'form' && footer ? (
+      {footer ? (
         <footer className="itei-footer" role="contentinfo">
           <div className="itei-footer__inner">{footer}</div>
         </footer>

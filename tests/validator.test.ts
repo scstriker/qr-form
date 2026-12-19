@@ -105,6 +105,7 @@ describe('Batch 1-A: 高端医疗装备产品征集 — 模板字典与类型守
     expect(ENTERPRISE_TYPE_OPTIONS).toEqual([
       { value: 'whole', label: '整机企业' },
       { value: 'part', label: '零部件企业' },
+      { value: 'hospital', label: '医疗机构' },
     ]);
     expect(PRODUCT_TYPE_OPTIONS).toEqual([
       { value: '短板产品', label: '短板产品' },
@@ -142,7 +143,7 @@ describe('Batch 1-A: 高端医疗装备产品征集 — 模板字典与类型守
 
     expect(FORM_TEMPLATE.templateId).toBe('itei-medical-equip-2026-v1');
     expect(FORM_TEMPLATE.defaultSlug).toBe('instrument-survey-2026');
-    expect(FORM_TEMPLATE.title).toBe('高端医疗装备产品征集');
+    expect(FORM_TEMPLATE.title).toBe('高端医疗装备征集与需求调研');
     expect(FORM_TEMPLATE.subtitle).toBe('');
 
     const primaryField = getPrimaryLabelField(FORM_TEMPLATE);

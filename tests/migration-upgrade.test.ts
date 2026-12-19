@@ -59,7 +59,7 @@ describe('Batch 1-C: 0002 Medical Equipment Migration, Legacy DB Upgrade & Memor
       expect(config).toEqual({
         id: 1,
         slug: 'instrument-survey-2026',
-        title: '高端医疗装备产品征集',
+        title: '高端医疗装备征集与需求调研',
         notice: '',
         is_open: 1,
         closes_at: null,
@@ -311,7 +311,7 @@ describe('Batch 1-C: 0002 Medical Equipment Migration, Legacy DB Upgrade & Memor
         }>();
       expect(upgradedConfig).toEqual({
         slug: 'instrument-survey-2026',
-        title: '高端医疗装备产品征集',
+        title: '高端医疗装备征集与需求调研',
         notice: '维护公告：年底医疗装备专场切换维护中',
         is_open: 0,
         closes_at: 1890000000,
@@ -401,7 +401,7 @@ describe('Batch 1-C: 0002 Medical Equipment Migration, Legacy DB Upgrade & Memor
       const upgradedBlankTitle = await blankTitleDb
         .prepare(`SELECT title FROM collection_config WHERE id = 1`)
         .first<string>('title');
-      expect(upgradedBlankTitle).toBe('高端医疗装备产品征集');
+      expect(upgradedBlankTitle).toBe('高端医疗装备征集与需求调研');
     } finally {
       blankTitleDb.close();
     }

@@ -212,14 +212,12 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     expect(window.localStorage.getItem('medequip.survey.legacy')).toBeNull();
     expect(window.localStorage.getItem('iteiform:admin:columns')).toBe('["seq","enterprise"]');
 
-    const enterpriseInput = document.getElementById('field-enterprise') as HTMLInputElement;
-    const contactInput = document.getElementById('field-contactName') as HTMLInputElement;
-    const phoneInput = document.getElementById('field-phone') as HTMLInputElement;
-    expect(enterpriseInput.value).toBe('');
-    expect(contactInput.value).toBe('');
-    expect(phoneInput.value).toBe('');
+    // 首屏双通道未选主体时不提前暴露企业名称或医院输入框，三个单选卡均未选中
+    expect(document.getElementById('field-enterprise')).toBeNull();
+    expect(document.getElementById('field-hospitalName')).toBeNull();
 
     const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    expect(radios).toHaveLength(3);
     expect(radios.every((r) => !r.checked)).toBe(true);
 
     // 2. 无编号三步栏：仅 填报信息 / 产品信息 / 核对提交，无 01/02 装饰编号，无自动保存文案
@@ -233,9 +231,18 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     expect(document.body.textContent).not.toContain('自动保存');
     expect(document.body.textContent).not.toContain('恢复草稿');
 
-    // 3. 第 1 步同屏选择整机企业并填写三项（验证手机号自动过滤非数字并截断至 11 位）
+    // 3. 第 1 步选择整机企业后同屏展开三项全空输入框并填写（验证手机号自动过滤非数字并截断至 11 位）
     await act(async () => {
       fireEvent.click(screen.getByLabelText('整机企业'));
+    });
+    const enterpriseInput = document.getElementById('field-enterprise') as HTMLInputElement;
+    const contactInput = document.getElementById('field-contactName') as HTMLInputElement;
+    const phoneInput = document.getElementById('field-phone') as HTMLInputElement;
+    expect(enterpriseInput.value).toBe('');
+    expect(contactInput.value).toBe('');
+    expect(phoneInput.value).toBe('');
+
+    await act(async () => {
       fireEvent.change(enterpriseInput, {
         target: { value: '北京联影精密医疗装备有限公司' },
       });
@@ -315,8 +322,7 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
       fireEvent.click(screen.getByRole('button', { name: '重新填报' }));
     });
 
-    const resetEnterpriseInput = document.getElementById('field-enterprise') as HTMLInputElement;
-    expect(resetEnterpriseInput.value).toBe('');
+    expect(document.getElementById('field-enterprise')).toBeNull();
     const resetRadios = Array.from(
       document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
     );
@@ -325,6 +331,9 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     // 8. 模拟微信 BFCache 往返恢复 pageshow (persisted = true) 同样全部清空
     await act(async () => {
       fireEvent.click(screen.getByLabelText('整机企业'));
+    });
+    const resetEnterpriseInput = document.getElementById('field-enterprise') as HTMLInputElement;
+    await act(async () => {
       fireEvent.change(resetEnterpriseInput, { target: { value: 'BFCache临时输入公司' } });
     });
     expect(resetEnterpriseInput.value).toBe('BFCache临时输入公司');
@@ -335,7 +344,7 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
       window.dispatchEvent(bfcacheEvent);
     });
 
-    expect((document.getElementById('field-enterprise') as HTMLInputElement).value).toBe('');
+    expect(document.getElementById('field-enterprise')).toBeNull();
     expect(
       Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]')).every(
         (r) => !r.checked,

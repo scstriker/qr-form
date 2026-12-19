@@ -3,6 +3,10 @@ import type {
   FieldOption,
   FieldSchema,
   FormTemplate,
+  HospitalDemandFieldKey,
+  HospitalDemandItem,
+  HospitalEquipmentOrigin,
+  HospitalTrialWillingness,
   MedicalCategory,
   MedicalSubmissionAnswers,
   ProductType,
@@ -11,7 +15,10 @@ import type {
 } from './schema-types';
 
 /**
- * 【高端医疗装备产品征集 — 单一事实源字段字典与模板定义】
+ * 【高端医疗装备征集与需求调研 — 单一事实源字段字典与模板定义】
+ * 统一承载：
+ * 1. 企业侧产品征集（整机企业 `whole` / 零部件企业 `part`）
+ * 2. 医院侧需求调研（医疗机构 `hospital`，严格对应《高端医疗装备需求调研表.xlsx》13 列原文）
  */
 
 export const MEDICAL_TEMPLATE_VERSION = 'medical-equip-v1' as const;
@@ -22,22 +29,57 @@ export const MAX_ZIP_UPLOAD_BYTES = 50_000_000 as const;
 /** 项目总 R2 附件存储配额上限（5 GB 十进制） */
 export const PROJECT_QUOTA_LIMIT_BYTES = 5_000_000_000 as const;
 
-/** 提交 JSON 载荷最大字节数（256 KiB，容纳整机 + 多项中文多行配套部件） */
+/** 提交 JSON 载荷最大字节数（256 KiB，容纳整机 + 多项配套部件或医院多项攻关装备） */
 export const MAX_SUBMIT_PAYLOAD_BYTES = 262_144 as const;
 
 /** 整机企业单次提交允许携带的配套子表单最大项数 */
 export const MAX_SUBFORMS_COUNT = 30 as const;
 
+/** 医院侧单次提交允许填报的攻关装备需求最大项数 */
+export const MAX_HOSPITAL_DEMANDS_COUNT = 20 as const;
+
 /** 唯一证明材料压缩包字段 ID */
 export const EVIDENCE_ZIP_FIELD_ID = 'evidenceZip' as const;
+
+export interface RespondentChannelOption {
+  value: EnterpriseType;
+  track: 'enterprise' | 'hospital';
+  trackLabel: string;
+  label: string;
+  description: string;
+}
+
+export const RESPONDENT_CHANNEL_OPTIONS: readonly RespondentChannelOption[] = [
+  {
+    value: 'whole',
+    track: 'enterprise',
+    trackLabel: '企业侧 · 高端医疗装备产品征集',
+    label: '整机企业',
+    description: '填报整机主产品及配套关键部件核心技术指标与攻关目标',
+  },
+  {
+    value: 'part',
+    track: 'enterprise',
+    trackLabel: '企业侧 · 高端医疗装备产品征集',
+    label: '零部件企业',
+    description: '填报关键零部件、元器件、材料、配套试剂及耗材技术指标',
+  },
+  {
+    value: 'hospital',
+    track: 'hospital',
+    trackLabel: '医院侧 · 高端医疗装备需求调研',
+    label: '医疗机构',
+    description: '临床科室专家填报需攻关装备、现用装备短板问题及临床试用意愿',
+  },
+] as const;
 
 export const ENTERPRISE_TYPE_OPTIONS: readonly {
   value: EnterpriseType;
   label: string;
-}[] = [
-  { value: 'whole', label: '整机企业' },
-  { value: 'part', label: '零部件企业' },
-] as const;
+}[] = RESPONDENT_CHANNEL_OPTIONS.map((item) => ({
+  value: item.value,
+  label: item.label,
+}));
 
 export const PRODUCT_TYPE_OPTIONS: readonly {
   value: ProductType;
@@ -65,6 +107,44 @@ export const PART_CATEGORIES: readonly MedicalCategory[] = [
   '关键耗材（必须是装备配套耗材）',
 ] as const;
 
+export const HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS: readonly {
+  value: HospitalEquipmentOrigin;
+  label: string;
+}[] = [
+  { value: '进口', label: '进口' },
+  { value: '国产', label: '国产' },
+  { value: '进口与国产兼有', label: '进口与国产兼有' },
+  { value: '暂未配置', label: '暂未配置' },
+] as const;
+
+export const HOSPITAL_TRIAL_WILLINGNESS_OPTIONS: readonly {
+  value: HospitalTrialWillingness;
+  label: string;
+}[] = [
+  { value: '愿意', label: '愿意' },
+  { value: '视情况而定', label: '视情况而定' },
+  { value: '不愿意', label: '不愿意' },
+] as const;
+
+/**
+ * 《高端医疗装备需求调研表.xlsx》Sheet1 第 1 行 A1:M1 全部 13 列逐字原始表头
+ */
+export const HOSPITAL_SOURCE_EXCEL_HEADERS = [
+  '序号',
+  '所在单位',
+  '临床科室',
+  '专家姓名',
+  '职务职称',
+  '联系电话',
+  '您认为哪些高端医疗装备还需要攻关（一个装备按照一行填写）',
+  '解决何种重大疾病？',
+  '您当前使用的装备是进口还是国产',
+  '品牌及装机年份',
+  '该装备存在哪些问题',
+  '对未来攻关的高端医疗装备具体功能和性能要求',
+  '装备攻关后是否愿意在临床上试用及推广',
+] as const;
+
 export interface TechnicalFieldDef {
   key: TechnicalFieldKey;
   label: string;
@@ -76,7 +156,7 @@ export interface TechnicalFieldDef {
 }
 
 /**
- * 7 项核心技术指标字段字典（供前端渲染、同构 Zod 校验、后台详情抽屉与 Excel 导出统一读取）
+ * 企业侧 7 项核心技术指标字段字典（供前端渲染、同构 Zod 校验、后台详情抽屉与 Excel 导出统一读取）
  */
 export const TECHNICAL_FIELD_DEFS: readonly TechnicalFieldDef[] = [
   {
@@ -137,6 +217,82 @@ export const TECHNICAL_FIELD_DEFS: readonly TechnicalFieldDef[] = [
   },
 ] as const;
 
+export interface HospitalDemandFieldDef {
+  key: HospitalDemandFieldKey;
+  label: string;
+  control: 'text' | 'textarea' | 'radio';
+  maxLength: number;
+  placeholder?: string;
+  requirementNote?: string;
+  /** 当 currentOrigin === '暂未配置' 时是否允许留空 */
+  optionalWhenNotEquipped?: boolean;
+  /** 严格对应《高端医疗装备需求调研表.xlsx》G1:M1 逐字表头原文 */
+  excelHeader: string;
+}
+
+/**
+ * 医院侧 7 项临床装备攻关需求字段字典（严格对应《高端医疗装备需求调研表.xlsx》G1:M1）
+ */
+export const HOSPITAL_DEMAND_FIELD_DEFS: readonly HospitalDemandFieldDef[] = [
+  {
+    key: 'equipmentName',
+    label: '您认为哪些高端医疗装备还需要攻关',
+    control: 'text',
+    maxLength: 200,
+    placeholder: '请输入需攻关的高端医疗装备名称（每项填写一个装备）',
+    requirementNote: '每项填写一个装备；如有多个装备需求，可点击下方“添加攻关装备”分项填写',
+    excelHeader: '您认为哪些高端医疗装备还需要攻关（一个装备按照一行填写）',
+  },
+  {
+    key: 'targetDisease',
+    label: '解决何种重大疾病？',
+    control: 'textarea',
+    maxLength: 2000,
+    placeholder: '请说明该装备主要面向的重大疾病诊疗、筛查或监护场景',
+    excelHeader: '解决何种重大疾病？',
+  },
+  {
+    key: 'currentOrigin',
+    label: '您当前使用的装备是进口还是国产',
+    control: 'radio',
+    maxLength: 40,
+    excelHeader: '您当前使用的装备是进口还是国产',
+  },
+  {
+    key: 'brandAndYear',
+    label: '品牌及装机年份',
+    control: 'text',
+    maxLength: 300,
+    placeholder: '如：西门子 2019年、联影 2023年（暂未配置可免填）',
+    optionalWhenNotEquipped: true,
+    excelHeader: '品牌及装机年份',
+  },
+  {
+    key: 'existingProblems',
+    label: '该装备存在哪些问题',
+    control: 'textarea',
+    maxLength: 4000,
+    placeholder: '如临床性能瓶颈、核心部件维保受限、软件开放性或收费高等问题（暂未配置可填临床替代方案痛点或免填）',
+    optionalWhenNotEquipped: true,
+    excelHeader: '该装备存在哪些问题',
+  },
+  {
+    key: 'futureRequirements',
+    label: '对未来攻关的高端医疗装备具体功能和性能要求',
+    control: 'textarea',
+    maxLength: 4000,
+    placeholder: '请填写期望的临床功能、关键技术指标、智能化水平或易用性要求',
+    excelHeader: '对未来攻关的高端医疗装备具体功能和性能要求',
+  },
+  {
+    key: 'willingToTrial',
+    label: '装备攻关后是否愿意在临床上试用及推广',
+    control: 'radio',
+    maxLength: 40,
+    excelHeader: '装备攻关后是否愿意在临床上试用及推广',
+  },
+] as const;
+
 export interface FillGuideExampleBlock {
   title: string;
   categoryLabel: string;
@@ -154,12 +310,25 @@ export interface FillGuideBranchSpec {
   subformExamples?: FillGuideExampleBlock[];
 }
 
+export interface HospitalFillGuideSpec {
+  heading: string;
+  disclaimer: string;
+  scopeNote: string;
+  expertMetaExample: {
+    hospitalName: string;
+    department: string;
+    title: string;
+  };
+  demandExample: HospitalDemandItem;
+}
+
 /**
- * 整机侧与部件侧按需展开的“填写说明”格式参考示例（源自原表样例，明确标注仅供格式参考）
+ * 整机侧、部件侧与医院侧按需展开的“填写说明”格式参考示例
  */
 export const FILL_GUIDE_EXAMPLES: {
   readonly whole: FillGuideBranchSpec;
   readonly part: FillGuideBranchSpec;
+  readonly hospital: HospitalFillGuideSpec;
 } = {
   whole: {
     heading: '整机企业填写格式参考（仅供格式参考）',
@@ -236,6 +405,28 @@ export const FILL_GUIDE_EXAMPLES: {
       },
     },
   },
+  hospital: {
+    heading: '医疗机构临床需求调研填写参考（仅供格式参考）',
+    disclaimer: '以下为格式示意，请结合所在临床科室真实诊疗与在用装备体验填写。',
+    scopeNote:
+      '每一个装备需求独立成项，导出汇总表时将自动按“一个装备一行”展开；若有多项装备需要攻关，可点击“添加攻关装备”一次提交多项。',
+    expertMetaExample: {
+      hospitalName: 'XX大学附属第一医院',
+      department: '介入血管外科 / 放射科',
+      title: '科主任 / 主任医师',
+    },
+    demandExample: {
+      equipmentName: '双C形臂血管造影X射线机（神经与外周复合介入DSA）',
+      targetDisease: '急性缺血性脑卒中取栓、复杂颅内动脉瘤及主动脉夹层微创介入治疗',
+      currentOrigin: '进口',
+      brandAndYear: '西门子 2019年',
+      existingProblems:
+        '长时间复合手术球管热容量受限，低剂量模式下微细穿支血管显影信噪比不足，球管与探测器维保周期长、备件费用高。',
+      futureRequirements:
+        '双平面同步高帧率低剂量采集，微血管亚毫米级空间分辨与锥形束CT快速三维重建，具备术中多模态影像配准与国产高寿命球管保障。',
+      willingToTrial: '愿意',
+    },
+  },
 } as const;
 
 const ENTERPRISE_TYPE_FIELD_OPTIONS: FieldOption[] = ENTERPRISE_TYPE_OPTIONS.map((item) => ({
@@ -257,7 +448,7 @@ export const FORM_TEMPLATE: FormTemplate = {
   templateId: 'itei-medical-equip-2026-v1',
   version: '2026.12-medequip-v1',
   defaultSlug: 'instrument-survey-2026',
-  title: '高端医疗装备产品征集',
+  title: '高端医疗装备征集与需求调研',
   subtitle: '',
   fields: [
     {
@@ -273,12 +464,12 @@ export const FORM_TEMPLATE: FormTemplate = {
     },
     {
       id: 'enterpriseType',
-      label: '企业类型',
+      label: '填报主体',
       section: '填报单位登记',
       type: 'radio',
       required: true,
       options: ENTERPRISE_TYPE_FIELD_OPTIONS,
-      excelColumn: '企业类型',
+      excelColumn: '填报主体',
     },
     {
       id: 'contactName',
@@ -296,8 +487,8 @@ export const FORM_TEMPLATE: FormTemplate = {
       section: '填报单位登记',
       type: 'text',
       required: true,
-      maxLength: 11,
-      placeholder: '请输入 11 位手机号码',
+      maxLength: 24,
+      placeholder: '请输入手机号码或联系电话',
       excelColumn: '联系电话',
     },
     {
@@ -305,7 +496,7 @@ export const FORM_TEMPLATE: FormTemplate = {
       label: '产品名称',
       section: '产品及技术指标',
       type: 'text',
-      required: true,
+      required: false,
       maxLength: 200,
       placeholder: '请输入征集产品名称',
       excelColumn: '产品名称',
@@ -358,6 +549,12 @@ const PART_CATEGORY_SET: ReadonlySet<string> = new Set(PART_CATEGORIES);
 const PRODUCT_TYPE_SET: ReadonlySet<string> = new Set(
   PRODUCT_TYPE_OPTIONS.map((opt) => opt.value),
 );
+const HOSPITAL_ORIGIN_SET: ReadonlySet<string> = new Set(
+  HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS.map((opt) => opt.value),
+);
+const HOSPITAL_TRIAL_SET: ReadonlySet<string> = new Set(
+  HOSPITAL_TRIAL_WILLINGNESS_OPTIONS.map((opt) => opt.value),
+);
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -375,8 +572,25 @@ function hasTechnicalFieldsShape(val: unknown): val is TechnicalFields {
   return true;
 }
 
+function hasHospitalDemandShape(val: unknown): val is HospitalDemandItem {
+  if (!isPlainObject(val)) {
+    return false;
+  }
+  return (
+    typeof val.equipmentName === 'string' &&
+    typeof val.targetDisease === 'string' &&
+    typeof val.currentOrigin === 'string' &&
+    HOSPITAL_ORIGIN_SET.has(val.currentOrigin) &&
+    typeof val.brandAndYear === 'string' &&
+    typeof val.existingProblems === 'string' &&
+    typeof val.futureRequirements === 'string' &&
+    typeof val.willingToTrial === 'string' &&
+    HOSPITAL_TRIAL_SET.has(val.willingToTrial)
+  );
+}
+
 /**
- * 运行时类型守卫：用于管理后台、详情抽屉与 Excel 导出区分历史扁平演示数据与高端医疗装备正式征集数据。
+ * 运行时类型守卫：用于管理后台、详情抽屉与 Excel 导出区分历史扁平演示数据与正式数据（整机企业 / 零部件企业 / 医疗机构）。
  */
 export function isMedicalSubmissionAnswers(
   val: unknown,
@@ -390,6 +604,21 @@ export function isMedicalSubmissionAnswers(
     val.templateVersion !== MEDICAL_TEMPLATE_VERSION
   ) {
     return false;
+  }
+
+  if (val.enterpriseType === 'hospital') {
+    if (
+      typeof val.hospitalName !== 'string' ||
+      typeof val.department !== 'string' ||
+      typeof val.expertName !== 'string' ||
+      typeof val.title !== 'string' ||
+      typeof val.phone !== 'string' ||
+      !Array.isArray(val.demands) ||
+      val.demands.length === 0
+    ) {
+      return false;
+    }
+    return val.demands.every(hasHospitalDemandShape);
   }
 
   if (
@@ -447,6 +676,7 @@ export function extractPrimaryLabel(
   const candidateKeys = [
     ...(candidateField ? [candidateField.id] : []),
     'enterprise',
+    'hospitalName',
     'companyName',
   ];
 

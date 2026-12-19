@@ -2,6 +2,10 @@ import { z } from 'zod';
 import type {
   EnterpriseType,
   FormTemplate,
+  HospitalDemandItem,
+  HospitalEquipmentOrigin,
+  HospitalSubmissionAnswers,
+  HospitalTrialWillingness,
   MedicalCategory,
   NormalizedAnswerValue,
   NormalizedSubmitPayload,
@@ -15,6 +19,10 @@ import type {
 } from './schema-types';
 import {
   EVIDENCE_ZIP_FIELD_ID,
+  HOSPITAL_DEMAND_FIELD_DEFS,
+  HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS,
+  HOSPITAL_TRIAL_WILLINGNESS_OPTIONS,
+  MAX_HOSPITAL_DEMANDS_COUNT,
   MAX_SUBFORMS_COUNT,
   MEDICAL_TEMPLATE_VERSION,
   PART_CATEGORIES,
@@ -31,8 +39,16 @@ export type {
 } from './schema-types';
 
 export const MAX_ENTERPRISE_NAME_LENGTH = 80;
+export const MAX_HOSPITAL_NAME_LENGTH = 80;
+export const MAX_HOSPITAL_DEPARTMENT_LENGTH = 60;
+export const MAX_HOSPITAL_EXPERT_NAME_LENGTH = 30;
+export const MAX_HOSPITAL_TITLE_LENGTH = 60;
 export const MAX_CONTACT_NAME_LENGTH = 30;
 export const MAX_PRODUCT_NAME_LENGTH = 200;
+export const MAX_EQUIPMENT_NAME_LENGTH = 200;
+export const MAX_BRAND_AND_YEAR_LENGTH = 300;
+export const MAX_TARGET_DISEASE_LENGTH = 2000;
+export const MAX_HOSPITAL_LONG_TEXT_LENGTH = 4000;
 export const MAX_SUPPORTING_MACHINE_LENGTH = 300;
 export const MAX_EVIDENCE_FILES_COUNT = 1;
 
@@ -40,6 +56,8 @@ const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STRICT_DATE_REGEX = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAINLAND_MOBILE_PHONE_REGEX = /^1[3-9]\d{9}$/;
+const HOSPITAL_CONTACT_PHONE_REGEX =
+  /^(?:1[3-9]\d{9}|0\d{2,3}-?\d{7,8}(?:-\d{1,6})?)$/;
 const LINE_BREAK_REGEX = /[\r\n]/;
 // eslint-disable-next-line no-control-regex
 const SINGLE_LINE_CTRL_REGEX = /[\u0000-\u001F\u007F]/;
@@ -78,6 +96,17 @@ const PART_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'part',
 ]);
 
+const HOSPITAL_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  'templateVersion',
+  'enterpriseType',
+  'hospitalName',
+  'department',
+  'expertName',
+  'title',
+  'phone',
+  'demands',
+]);
+
 const TECHNICAL_ALLOWED_KEYS: ReadonlySet<string> = new Set(
   TECHNICAL_FIELD_DEFS.map((d) => d.key),
 );
@@ -87,6 +116,10 @@ const SUBFORM_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   ...TECHNICAL_FIELD_DEFS.map((d) => d.key),
 ]);
 
+const HOSPITAL_DEMAND_ALLOWED_KEYS: ReadonlySet<string> = new Set(
+  HOSPITAL_DEMAND_FIELD_DEFS.map((d) => d.key),
+);
+
 const PRODUCT_TYPE_SET: ReadonlySet<string> = new Set(
   PRODUCT_TYPE_OPTIONS.map((opt) => opt.value),
 );
@@ -94,6 +127,12 @@ const WHOLE_SUBFORM_CATEGORY_SET: ReadonlySet<string> = new Set(
   WHOLE_SUBFORM_CATEGORIES,
 );
 const PART_CATEGORY_SET: ReadonlySet<string> = new Set(PART_CATEGORIES);
+const HOSPITAL_ORIGIN_SET: ReadonlySet<string> = new Set(
+  HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS.map((opt) => opt.value),
+);
+const HOSPITAL_TRIAL_SET: ReadonlySet<string> = new Set(
+  HOSPITAL_TRIAL_WILLINGNESS_OPTIONS.map((opt) => opt.value),
+);
 
 export type ValidationSuccess = {
   success: true;
@@ -179,8 +218,9 @@ export function isValidIsoCalendarDate(value: string): boolean {
  * 原子字段 Zod Schema 构造器
  * ========================================================================== */
 
-function buildSingleLineRequiredSchema(options: {
+function buildSingleLineTextSchema(options: {
   label: string;
+  required: boolean;
   maxLength: number;
   collapseInternalWhitespace?: boolean;
 }) {
@@ -188,10 +228,12 @@ function buildSingleLineRequiredSchema(options: {
     .unknown()
     .superRefine((raw, ctx) => {
       if (raw === undefined || raw === null) {
-        ctx.addIssue({
-          code: 'custom',
-          message: `错误：请填写「${options.label}」`,
-        });
+        if (options.required) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `错误：请填写「${options.label}」`,
+          });
+        }
         return;
       }
       if (typeof raw !== 'string') {
@@ -203,10 +245,12 @@ function buildSingleLineRequiredSchema(options: {
       }
       const trimmed = raw.trim();
       if (trimmed.length === 0) {
-        ctx.addIssue({
-          code: 'custom',
-          message: `错误：请填写「${options.label}」`,
-        });
+        if (options.required) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `错误：请填写「${options.label}」`,
+          });
+        }
         return;
       }
       if (LINE_BREAK_REGEX.test(trimmed)) {
@@ -236,10 +280,22 @@ function buildSingleLineRequiredSchema(options: {
     .transform((raw): string => {
       if (typeof raw !== 'string') return '';
       const trimmed = raw.trim();
+      if (trimmed.length === 0) return '';
       return options.collapseInternalWhitespace
         ? trimmed.replace(/\s+/g, ' ')
         : trimmed;
     });
+}
+
+function buildSingleLineRequiredSchema(options: {
+  label: string;
+  maxLength: number;
+  collapseInternalWhitespace?: boolean;
+}) {
+  return buildSingleLineTextSchema({
+    ...options,
+    required: true,
+  });
 }
 
 function buildMultilineTextSchema(options: {
@@ -297,17 +353,19 @@ function buildMultilineTextSchema(options: {
     });
 }
 
-const enterpriseTypeZod = z
+const respondentTypeZod = z
   .unknown()
   .superRefine((raw, ctx) => {
-    if (raw !== 'whole' && raw !== 'part') {
+    if (raw !== 'whole' && raw !== 'part' && raw !== 'hospital') {
       ctx.addIssue({
         code: 'custom',
-        message: '错误：请选择企业类型（整机企业或零部件企业）',
+        message: '错误：请选择填报主体（整机企业、零部件企业或医疗机构）',
       });
     }
   })
-  .transform((raw): EnterpriseType => (raw === 'part' ? 'part' : 'whole'));
+  .transform((raw): EnterpriseType =>
+    raw === 'part' ? 'part' : raw === 'hospital' ? 'hospital' : 'whole',
+  );
 
 const enterpriseNameZod = buildSingleLineRequiredSchema({
   label: '企业名称',
@@ -321,7 +379,7 @@ const contactNameZod = buildSingleLineRequiredSchema({
   collapseInternalWhitespace: false,
 });
 
-const phoneZod = z
+const mobilePhoneZod = z
   .unknown()
   .superRefine((raw, ctx) => {
     if (raw === undefined || raw === null) {
@@ -341,6 +399,55 @@ const phoneZod = z
       ctx.addIssue({
         code: 'custom',
         message: '错误：「联系电话」须为有效的 11 位手机号码',
+      });
+    }
+  })
+  .transform((raw): string => (typeof raw === 'string' ? raw.trim() : ''));
+
+const hospitalNameZod = buildSingleLineRequiredSchema({
+  label: '所在单位',
+  maxLength: MAX_HOSPITAL_NAME_LENGTH,
+  collapseInternalWhitespace: true,
+});
+
+const hospitalDepartmentZod = buildSingleLineRequiredSchema({
+  label: '临床科室',
+  maxLength: MAX_HOSPITAL_DEPARTMENT_LENGTH,
+  collapseInternalWhitespace: true,
+});
+
+const hospitalExpertNameZod = buildSingleLineRequiredSchema({
+  label: '专家姓名',
+  maxLength: MAX_HOSPITAL_EXPERT_NAME_LENGTH,
+  collapseInternalWhitespace: false,
+});
+
+const hospitalTitleZod = buildSingleLineRequiredSchema({
+  label: '职务职称',
+  maxLength: MAX_HOSPITAL_TITLE_LENGTH,
+  collapseInternalWhitespace: true,
+});
+
+const hospitalContactPhoneZod = z
+  .unknown()
+  .superRefine((raw, ctx) => {
+    if (raw === undefined || raw === null) {
+      ctx.addIssue({ code: 'custom', message: '错误：请填写「联系电话」' });
+      return;
+    }
+    if (typeof raw !== 'string') {
+      ctx.addIssue({ code: 'custom', message: '错误：「联系电话」必须为字符串格式' });
+      return;
+    }
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      ctx.addIssue({ code: 'custom', message: '错误：请填写「联系电话」' });
+      return;
+    }
+    if (!HOSPITAL_CONTACT_PHONE_REGEX.test(trimmed)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: '错误：「联系电话」须为有效的 11 位手机号码或区号-固定电话',
       });
     }
   })
@@ -394,12 +501,88 @@ const supportingMachineZod = buildMultilineTextSchema({
   maxLength: MAX_SUPPORTING_MACHINE_LENGTH,
 });
 
-const step1ObjectZod = z.object({
-  enterpriseType: enterpriseTypeZod,
+const enterpriseStep1ObjectZod = z.object({
+  enterpriseType: z.enum(['whole', 'part']),
   enterprise: enterpriseNameZod,
   contactName: contactNameZod,
-  phone: phoneZod,
+  phone: mobilePhoneZod,
 });
+
+const hospitalStep1ObjectZod = z.object({
+  enterpriseType: z.literal('hospital'),
+  hospitalName: hospitalNameZod,
+  department: hospitalDepartmentZod,
+  expertName: hospitalExpertNameZod,
+  title: hospitalTitleZod,
+  phone: hospitalContactPhoneZod,
+});
+
+const hospitalEquipmentNameZod = buildSingleLineRequiredSchema({
+  label: '您认为哪些高端医疗装备还需要攻关',
+  maxLength: MAX_EQUIPMENT_NAME_LENGTH,
+  collapseInternalWhitespace: true,
+});
+
+const hospitalTargetDiseaseZod = buildMultilineTextSchema({
+  label: '解决何种重大疾病？',
+  required: true,
+  maxLength: MAX_TARGET_DISEASE_LENGTH,
+});
+
+const hospitalOriginZod = z
+  .unknown()
+  .superRefine((raw, ctx) => {
+    if (typeof raw !== 'string' || !HOSPITAL_ORIGIN_SET.has(raw)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: '错误：请选择「您当前使用的装备是进口还是国产」',
+      });
+    }
+  })
+  .transform((raw): HospitalEquipmentOrigin => raw as HospitalEquipmentOrigin);
+
+const hospitalBrandRequiredZod = buildSingleLineRequiredSchema({
+  label: '品牌及装机年份',
+  maxLength: MAX_BRAND_AND_YEAR_LENGTH,
+  collapseInternalWhitespace: true,
+});
+
+const hospitalBrandOptionalZod = buildSingleLineTextSchema({
+  label: '品牌及装机年份',
+  required: false,
+  maxLength: MAX_BRAND_AND_YEAR_LENGTH,
+  collapseInternalWhitespace: true,
+});
+
+const hospitalProblemsRequiredZod = buildMultilineTextSchema({
+  label: '该装备存在哪些问题',
+  required: true,
+  maxLength: MAX_HOSPITAL_LONG_TEXT_LENGTH,
+});
+
+const hospitalProblemsOptionalZod = buildMultilineTextSchema({
+  label: '该装备存在哪些问题',
+  required: false,
+  maxLength: MAX_HOSPITAL_LONG_TEXT_LENGTH,
+});
+
+const hospitalFutureRequirementsZod = buildMultilineTextSchema({
+  label: '对未来攻关的高端医疗装备具体功能和性能要求',
+  required: true,
+  maxLength: MAX_HOSPITAL_LONG_TEXT_LENGTH,
+});
+
+const hospitalWillingToTrialZod = z
+  .unknown()
+  .superRefine((raw, ctx) => {
+    if (typeof raw !== 'string' || !HOSPITAL_TRIAL_SET.has(raw)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: '错误：请选择「装备攻关后是否愿意在临床上试用及推广」',
+      });
+    }
+  })
+  .transform((raw): HospitalTrialWillingness => raw as HospitalTrialWillingness);
 
 function buildTechnicalFieldZodMap(): Record<
   TechnicalFieldDef['key'],
@@ -427,7 +610,7 @@ const wholeSubformItemZod = z.object({
 });
 
 /* ==========================================================================
- * 第 1 步：企业类型与联系人登记即时校验（前端“下一步”调用）
+ * 第 1 步：填报主体与登记信息即时校验（前端“下一步”与后端提交共用）
  * ========================================================================== */
 
 export function validateStep1Registration(input: unknown): Step1ValidationResult {
@@ -439,10 +622,117 @@ export function validateStep1Registration(input: unknown): Step1ValidationResult
     };
   }
 
-  const safeInput = {
-    enterpriseType: Object.prototype.hasOwnProperty.call(input, 'enterpriseType')
-      ? input.enterpriseType
-      : undefined,
+  const rawType = Object.prototype.hasOwnProperty.call(input, 'enterpriseType')
+    ? input.enterpriseType
+    : undefined;
+
+  const parsedType = respondentTypeZod.safeParse(rawType);
+  if (!parsedType.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsedType.error.issues) {
+      recordError(fieldErrors, 'enterpriseType', issue.message);
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'hospitalName')) {
+      const hCheck = hospitalStep1ObjectZod.safeParse({
+        enterpriseType: 'hospital',
+        hospitalName: input.hospitalName,
+        department: input.department,
+        expertName: input.expertName,
+        title: input.title,
+        phone: input.phone,
+      });
+      if (!hCheck.success) {
+        for (const issue of hCheck.error.issues) {
+          const k = issue.path.map(String).join('.') || '_form';
+          recordError(fieldErrors, k, issue.message);
+        }
+      }
+    } else if (
+      Object.prototype.hasOwnProperty.call(input, 'enterprise') ||
+      Object.prototype.hasOwnProperty.call(input, 'contactName') ||
+      Object.prototype.hasOwnProperty.call(input, 'phone')
+    ) {
+      const eCheck = enterpriseStep1ObjectZod.safeParse({
+        enterpriseType: 'whole',
+        enterprise: input.enterprise,
+        contactName: input.contactName,
+        phone: input.phone,
+      });
+      if (!eCheck.success) {
+        for (const issue of eCheck.error.issues) {
+          const k = issue.path.map(String).join('.') || '_form';
+          recordError(fieldErrors, k, issue.message);
+        }
+      }
+    }
+    const msg =
+      fieldErrors.enterpriseType ??
+      '错误：请选择填报主体（整机企业、零部件企业或医疗机构）';
+    return {
+      success: false,
+      fieldErrors,
+      message: ensureIteiErrorPrefix(msg),
+    };
+  }
+
+  if (parsedType.data === 'hospital') {
+    const safeHospitalInput = {
+      enterpriseType: 'hospital' as const,
+      hospitalName: Object.prototype.hasOwnProperty.call(input, 'hospitalName')
+        ? input.hospitalName
+        : undefined,
+      department: Object.prototype.hasOwnProperty.call(input, 'department')
+        ? input.department
+        : undefined,
+      expertName: Object.prototype.hasOwnProperty.call(input, 'expertName')
+        ? input.expertName
+        : undefined,
+      title: Object.prototype.hasOwnProperty.call(input, 'title')
+        ? input.title
+        : undefined,
+      phone: Object.prototype.hasOwnProperty.call(input, 'phone')
+        ? input.phone
+        : undefined,
+    };
+
+    const parsed = hospitalStep1ObjectZod.safeParse(safeHospitalInput);
+    if (parsed.success) {
+      return {
+        success: true,
+        data: parsed.data,
+      };
+    }
+
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const pathKey = issue.path.map(String).join('.') || '_form';
+      recordError(fieldErrors, pathKey, issue.message);
+    }
+
+    const orderedKeys = [
+      'enterpriseType',
+      'hospitalName',
+      'department',
+      'expertName',
+      'title',
+      'phone',
+    ];
+    const firstKey =
+      orderedKeys.find((k) => Boolean(fieldErrors[k])) ??
+      Object.keys(fieldErrors)[0];
+    const primaryMessage =
+      (firstKey ? fieldErrors[firstKey] : undefined) ??
+      '错误：医疗机构专家登记信息校验未通过';
+
+    return {
+      success: false,
+      fieldErrors,
+      message: ensureIteiErrorPrefix(primaryMessage),
+    };
+  }
+
+  const safeEnterpriseInput = {
+    enterpriseType: parsedType.data,
     enterprise: Object.prototype.hasOwnProperty.call(input, 'enterprise')
       ? input.enterprise
       : undefined,
@@ -454,7 +744,7 @@ export function validateStep1Registration(input: unknown): Step1ValidationResult
       : undefined,
   };
 
-  const parsed = step1ObjectZod.safeParse(safeInput);
+  const parsed = enterpriseStep1ObjectZod.safeParse(safeEnterpriseInput);
   if (parsed.success) {
     return {
       success: true,
@@ -469,18 +759,12 @@ export function validateStep1Registration(input: unknown): Step1ValidationResult
   }
 
   const orderedKeys = ['enterpriseType', 'enterprise', 'contactName', 'phone'];
-  let primaryMessage = '';
-  for (const key of orderedKeys) {
-    if (fieldErrors[key]) {
-      primaryMessage = fieldErrors[key]!;
-      break;
-    }
-  }
-  if (!primaryMessage) {
-    const firstKey = Object.keys(fieldErrors)[0];
-    primaryMessage =
-      (firstKey ? fieldErrors[firstKey] : undefined) ?? '错误：填报单位登记校验未通过';
-  }
+  const firstKey =
+    orderedKeys.find((k) => Boolean(fieldErrors[k])) ??
+    Object.keys(fieldErrors)[0];
+  const primaryMessage =
+    (firstKey ? fieldErrors[firstKey] : undefined) ??
+    '错误：填报单位登记校验未通过';
 
   return {
     success: false,
@@ -532,6 +816,120 @@ function validateTechnicalObjectBlock(
   }
 
   return parsed.data;
+}
+
+function validateHospitalDemandRow(
+  rawItem: unknown,
+  rowIndex: number,
+  fieldErrors: Record<string, string>,
+): HospitalDemandItem | null {
+  const rowPrefix = `demands.${rowIndex}`;
+  if (!isPlainRecord(rawItem)) {
+    recordError(
+      fieldErrors,
+      rowPrefix,
+      `错误：第 ${rowIndex + 1} 项装备需求格式无效`,
+    );
+    return null;
+  }
+
+  let hasUnexpectedKey = false;
+  for (const itemKey of Object.keys(rawItem)) {
+    if (!HOSPITAL_DEMAND_ALLOWED_KEYS.has(itemKey)) {
+      hasUnexpectedKey = true;
+      recordError(
+        fieldErrors,
+        `${rowPrefix}.${itemKey}`,
+        `错误：第 ${rowIndex + 1} 项装备需求包含未允许的字段「${itemKey}」`,
+      );
+    }
+  }
+
+  const getField = (k: string) =>
+    Object.prototype.hasOwnProperty.call(rawItem, k) ? rawItem[k] : undefined;
+
+  const parsedEq = hospitalEquipmentNameZod.safeParse(getField('equipmentName'));
+  if (!parsedEq.success) {
+    for (const issue of parsedEq.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.equipmentName`, issue.message);
+    }
+  }
+
+  const parsedDisease = hospitalTargetDiseaseZod.safeParse(getField('targetDisease'));
+  if (!parsedDisease.success) {
+    for (const issue of parsedDisease.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.targetDisease`, issue.message);
+    }
+  }
+
+  const parsedOrigin = hospitalOriginZod.safeParse(getField('currentOrigin'));
+  if (!parsedOrigin.success) {
+    for (const issue of parsedOrigin.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.currentOrigin`, issue.message);
+    }
+  }
+
+  const isNotEquipped =
+    parsedOrigin.success && parsedOrigin.data === '暂未配置';
+
+  const parsedBrand = (
+    isNotEquipped ? hospitalBrandOptionalZod : hospitalBrandRequiredZod
+  ).safeParse(getField('brandAndYear'));
+  if (!parsedBrand.success) {
+    for (const issue of parsedBrand.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.brandAndYear`, issue.message);
+    }
+  }
+
+  const parsedProblems = (
+    isNotEquipped ? hospitalProblemsOptionalZod : hospitalProblemsRequiredZod
+  ).safeParse(getField('existingProblems'));
+  if (!parsedProblems.success) {
+    for (const issue of parsedProblems.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.existingProblems`, issue.message);
+    }
+  }
+
+  const parsedFuture = hospitalFutureRequirementsZod.safeParse(
+    getField('futureRequirements'),
+  );
+  if (!parsedFuture.success) {
+    for (const issue of parsedFuture.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.futureRequirements`, issue.message);
+    }
+  }
+
+  const parsedTrial = hospitalWillingToTrialZod.safeParse(
+    getField('willingToTrial'),
+  );
+  if (!parsedTrial.success) {
+    for (const issue of parsedTrial.error.issues) {
+      recordError(fieldErrors, `${rowPrefix}.willingToTrial`, issue.message);
+    }
+  }
+
+  if (
+    hasUnexpectedKey ||
+    !parsedEq.success ||
+    !parsedDisease.success ||
+    !parsedOrigin.success ||
+    !parsedBrand.success ||
+    !parsedProblems.success ||
+    !parsedFuture.success ||
+    !parsedTrial.success
+  ) {
+    return null;
+  }
+
+  return {
+    equipmentName: parsedEq.data,
+    targetDisease: parsedDisease.data,
+    currentOrigin: parsedOrigin.data,
+    brandAndYear: parsedBrand.data,
+    existingProblems: parsedProblems.data,
+    futureRequirements: parsedFuture.data,
+    willingToTrial: parsedTrial.data,
+  };
 }
 
 export function validateSubmissionPayload(
@@ -649,7 +1047,7 @@ export function validateSubmissionPayload(
     }
   }
 
-  // 4. answers 校验：严禁跨侧字段污染、额外主产品数组或任何未知键
+  // 4. answers 校验：严禁跨主体字段污染、额外主产品数组或任何未知键
   const rawAnswers = rawPayload.answers;
   if (!isPlainRecord(rawAnswers)) {
     recordError(fieldErrors, 'answers', '错误：缺少有效的 answers 对象');
@@ -682,22 +1080,91 @@ export function validateSubmissionPayload(
     }
   }
 
-  const parsedProductName = productNameZod.safeParse(
-    Object.prototype.hasOwnProperty.call(rawAnswers, 'productName')
-      ? rawAnswers.productName
-      : undefined,
-  );
-  if (!parsedProductName.success) {
-    for (const issue of parsedProductName.error.issues) {
-      recordError(fieldErrors, 'productName', issue.message);
-    }
-  }
-
   const rawEnterpriseType = rawAnswers.enterpriseType;
   let normalizedWholeAnswers: WholeSubmissionAnswers | null = null;
   let normalizedPartAnswers: PartSubmissionAnswers | null = null;
+  let normalizedHospitalAnswers: HospitalSubmissionAnswers | null = null;
 
-  if (rawEnterpriseType === 'whole') {
+  if (rawEnterpriseType === 'hospital') {
+    if (normalizedFiles.length > 0 || (Array.isArray(rawPayload.files) && rawPayload.files.length > 0)) {
+      recordError(
+        fieldErrors,
+        'files',
+        '错误：医院侧需求调研不支持上传压缩包附件',
+      );
+    }
+
+    for (const ownKey of Object.keys(rawAnswers)) {
+      if (!HOSPITAL_ANSWERS_ALLOWED_KEYS.has(ownKey)) {
+        recordError(
+          fieldErrors,
+          ownKey,
+          `错误：医疗机构需求调研不允许包含字段「${ownKey}」`,
+        );
+      }
+    }
+
+    const rawDemands = Object.prototype.hasOwnProperty.call(rawAnswers, 'demands')
+      ? rawAnswers.demands
+      : undefined;
+    const normalizedDemands: HospitalDemandItem[] = [];
+
+    if (!Array.isArray(rawDemands)) {
+      recordError(
+        fieldErrors,
+        'demands',
+        '错误：攻关装备需求列表 demands 必须为数组格式',
+      );
+    } else if (rawDemands.length === 0) {
+      recordError(
+        fieldErrors,
+        'demands',
+        '错误：请至少填写 1 项需攻关的高端医疗装备需求',
+      );
+    } else if (rawDemands.length > MAX_HOSPITAL_DEMANDS_COUNT) {
+      recordError(
+        fieldErrors,
+        'demands',
+        `错误：单次提交攻关装备需求数量不能超过 ${MAX_HOSPITAL_DEMANDS_COUNT} 项`,
+      );
+    } else {
+      for (let i = 0; i < rawDemands.length; i += 1) {
+        const parsedRow = validateHospitalDemandRow(rawDemands[i], i, fieldErrors);
+        if (parsedRow !== null) {
+          normalizedDemands.push(parsedRow);
+        }
+      }
+    }
+
+    if (
+      Object.keys(fieldErrors).length === 0 &&
+      step1Result.success &&
+      step1Result.data.enterpriseType === 'hospital' &&
+      normalizedDemands.length > 0
+    ) {
+      normalizedHospitalAnswers = {
+        templateVersion: MEDICAL_TEMPLATE_VERSION,
+        enterpriseType: 'hospital',
+        hospitalName: step1Result.data.hospitalName,
+        department: step1Result.data.department,
+        expertName: step1Result.data.expertName,
+        title: step1Result.data.title,
+        phone: step1Result.data.phone,
+        demands: normalizedDemands,
+      };
+    }
+  } else if (rawEnterpriseType === 'whole') {
+    const parsedProductName = productNameZod.safeParse(
+      Object.prototype.hasOwnProperty.call(rawAnswers, 'productName')
+        ? rawAnswers.productName
+        : undefined,
+    );
+    if (!parsedProductName.success) {
+      for (const issue of parsedProductName.error.issues) {
+        recordError(fieldErrors, 'productName', issue.message);
+      }
+    }
+
     for (const ownKey of Object.keys(rawAnswers)) {
       if (!WHOLE_ANSWERS_ALLOWED_KEYS.has(ownKey)) {
         recordError(
@@ -795,6 +1262,7 @@ export function validateSubmissionPayload(
     if (
       Object.keys(fieldErrors).length === 0 &&
       step1Result.success &&
+      step1Result.data.enterpriseType !== 'hospital' &&
       parsedProductName.success &&
       parsedProductType.success &&
       normalizedWholeBlock !== null
@@ -812,6 +1280,17 @@ export function validateSubmissionPayload(
       };
     }
   } else if (rawEnterpriseType === 'part') {
+    const parsedProductName = productNameZod.safeParse(
+      Object.prototype.hasOwnProperty.call(rawAnswers, 'productName')
+        ? rawAnswers.productName
+        : undefined,
+    );
+    if (!parsedProductName.success) {
+      for (const issue of parsedProductName.error.issues) {
+        recordError(fieldErrors, 'productName', issue.message);
+      }
+    }
+
     for (const ownKey of Object.keys(rawAnswers)) {
       if (!PART_ANSWERS_ALLOWED_KEYS.has(ownKey)) {
         recordError(
@@ -856,6 +1335,7 @@ export function validateSubmissionPayload(
     if (
       Object.keys(fieldErrors).length === 0 &&
       step1Result.success &&
+      step1Result.data.enterpriseType !== 'hospital' &&
       parsedProductName.success &&
       parsedCategory.success &&
       parsedSupportingMachine.success &&
@@ -874,10 +1354,21 @@ export function validateSubmissionPayload(
       };
     }
   } else {
-    // enterpriseType 非法时仍拦截显式禁止的污染字段
+    const parsedProductName = productNameZod.safeParse(
+      Object.prototype.hasOwnProperty.call(rawAnswers, 'productName')
+        ? rawAnswers.productName
+        : undefined,
+    );
+    if (!parsedProductName.success && Object.prototype.hasOwnProperty.call(rawAnswers, 'productName')) {
+      for (const issue of parsedProductName.error.issues) {
+        recordError(fieldErrors, 'productName', issue.message);
+      }
+    }
+
     const unionAllowed = new Set([
       ...WHOLE_ANSWERS_ALLOWED_KEYS,
       ...PART_ANSWERS_ALLOWED_KEYS,
+      ...HOSPITAL_ANSWERS_ALLOWED_KEYS,
     ]);
     for (const ownKey of Object.keys(rawAnswers)) {
       if (!unionAllowed.has(ownKey)) {
@@ -890,8 +1381,10 @@ export function validateSubmissionPayload(
     }
   }
 
+  const normalizedAnswers =
+    normalizedWholeAnswers ?? normalizedPartAnswers ?? normalizedHospitalAnswers;
   const errorKeys = Object.keys(fieldErrors);
-  if (errorKeys.length > 0 || (!normalizedWholeAnswers && !normalizedPartAnswers)) {
+  if (errorKeys.length > 0 || !normalizedAnswers) {
     const firstKey = errorKeys[0];
     const primaryMsg =
       (firstKey ? fieldErrors[firstKey] : undefined) ?? '错误：表单数据校验未通过';
@@ -908,7 +1401,7 @@ export function validateSubmissionPayload(
   return {
     success: true,
     data: {
-      answers: (normalizedWholeAnswers ?? normalizedPartAnswers)!,
+      answers: normalizedAnswers,
       files: normalizedFiles,
       previousReceipt: null,
     },

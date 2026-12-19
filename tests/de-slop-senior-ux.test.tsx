@@ -140,3 +140,381 @@ describe('Batch 1 (TDD): 全局 4 档适老化字号、2 档字重、WCAG 2.2 �
     expect(child.closest('.itei-container--form-wide')).toBeTruthy();
   });
 });
+
+import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { ConfigProvider } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
+import { afterEach, beforeEach, vi } from 'vitest';
+import { FORM_TEMPLATE, HOSPITAL_DEMAND_FIELD_DEFS } from '../shared/template';
+import { FillPage } from '../src/fill/FillPage';
+
+function installUiTestShims(): void {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', {
+    writable: true,
+    configurable: true,
+    value: 1280,
+  });
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: query.includes('min-width: 1024px') ? window.innerWidth >= 1024 : false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      writable: true,
+      configurable: true,
+      value: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+  }
+  window.scrollTo = (() => {}) as typeof window.scrollTo;
+}
+
+function renderAntd(ui: React.ReactElement) {
+  return render(
+    <ConfigProvider locale={zhCN} theme={{ token: { motion: false } }}>
+      {ui}
+    </ConfigProvider>,
+  );
+}
+
+function mockOpenFormFetch(submittedPayloads?: unknown[]) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/submit') && init?.method === 'POST') {
+      submittedPayloads?.push(JSON.parse(String(init.body)));
+      return new Response(
+        JSON.stringify({
+          receipt: 'F261219-UX0001',
+          seq: 501,
+          submittedAt: 1_797_700_000,
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        slug: 'instrument-survey-2026',
+        title: FORM_TEMPLATE.title,
+        subtitle: '',
+        notice: '',
+        isOpen: true,
+        closesAt: null,
+        serverTime: 1_797_699_900,
+        template: FORM_TEMPLATE,
+        quota: {
+          quotaLimitBytes: 5_000_000_000,
+          remainingBytes: 4_900_000_000,
+          canUpload: true,
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  });
+}
+
+describe('Batch 2 (TDD): 单行三主体入口、?side 折叠直达、左右双栏常驻参考示例与三侧同型交互重构', () => {
+  beforeEach(() => {
+    installUiTestShims();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('1. 统一首页三主体单行并排、选前隐藏输入与下一步按钮，且第 1 步顶栏标题保持稳定不跳变', async () => {
+    mockOpenFormFetch();
+
+    await act(async () => {
+      renderAntd(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    // 单行三卡容器存在，旧版双行分组小标题与虚线占位提示彻底清除
+    const roleGroup = screen.getByRole('radiogroup', { name: '填报主体' });
+    expect(roleGroup.classList.contains('itei-role-grid')).toBe(true);
+    expect(document.body.textContent).not.toContain('企业侧 · 高端医疗装备产品征集');
+    expect(document.body.textContent).not.toContain('请先选择上方填报主体');
+
+    // 未选主体前不显示登记输入框，也不提前暴露无效“下一步”按钮
+    expect(document.getElementById('field-enterprise')).toBeNull();
+    expect(screen.queryByRole('button', { name: /下\s*一\s*步/ })).toBeNull();
+
+    // 点击“整机企业”后展开登记框与“下一步”，但统一首页第 1 步标题保持“高端医疗装备征集与需求调研”不跳变
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('整机企业'));
+    });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('高端医疗装备征集与需求调研');
+    expect(document.getElementById('field-enterprise')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /下\s*一\s*步/ })).toBeTruthy();
+
+    // 进入第 2 步后顶栏切换为专属标题“高端医疗装备产品征集”
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-enterprise')!, {
+        target: { value: '北京测试医疗装备股份有限公司' },
+      });
+      fireEvent.change(document.getElementById('field-contactName')!, {
+        target: { value: '王总工' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '13800138000' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('高端医疗装备产品征集');
+  });
+
+  it('2. 扫码直达 ?side=hospital 锁定标题并默认折叠其他主体卡片，点击“切换填报主体”可按需展开', async () => {
+    mockOpenFormFetch();
+    window.history.replaceState(null, '', '/f/instrument-survey-2026?side=hospital');
+
+    await act(async () => {
+      renderAntd(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('高端医疗装备需求调研');
+    expect(document.body.textContent).toContain('当前填报主体：医疗机构');
+    expect(screen.queryByRole('radiogroup', { name: '填报主体' })).toBeNull();
+    expect(document.getElementById('field-hospitalName')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '切换填报主体' }));
+    });
+    const expandedGroup = screen.getByRole('radiogroup', { name: '填报主体' });
+    expect(expandedGroup).toBeTruthy();
+    expect((within(expandedGroup).getByLabelText('医疗机构') as HTMLInputElement).checked).toBe(
+      true,
+    );
+  });
+
+  it('3. 第 2 步彻底废除填写说明弹窗：桌面端默认展开右侧常驻参考示例栏（支持整机/配套切换与焦点联动），框外说明仅保留国际指标 1 行备案约束', async () => {
+    mockOpenFormFetch();
+    window.history.replaceState(null, '', '/f/instrument-survey-2026?side=whole');
+
+    await act(async () => {
+      renderAntd(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-enterprise')!, {
+        target: { value: '上海联影医疗科技股份有限公司' },
+      });
+      fireEvent.change(document.getElementById('field-contactName')!, {
+        target: { value: '张工' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '13900139000' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+
+    // 无遮罩弹窗，直接呈现常驻 aside
+    expect(document.querySelector('.ant-modal')).toBeNull();
+    const guideAside = screen.getByRole('complementary', { name: '填写参考示例' });
+    expect(guideAside.textContent).toContain('以下为格式示意，请结合实际数据填写');
+    expect(guideAside.textContent).toContain('双C形臂血管造影X射线机');
+
+    // 整机/配套部件示例切换
+    await act(async () => {
+      fireEvent.click(within(guideAside).getByRole('button', { name: '配套部件示例' }));
+    });
+    expect(guideAside.textContent).toContain('DSA数字平板探测器');
+
+    // 聚焦左侧输入框时联动高亮右侧对应示例行
+    const intlTextarea = document.getElementById('field-whole-intl')!;
+    await act(async () => {
+      fireEvent.focus(intlTextarea);
+    });
+    const focusedRow = guideAside.querySelector('tr[data-guide-key="intl"]');
+    expect(focusedRow?.classList.contains('is-focused')).toBe(true);
+
+    // 收起与重新展开参考栏均不打开弹窗
+    await act(async () => {
+      fireEvent.click(within(guideAside).getByRole('button', { name: '收起示例' }));
+    });
+    expect(within(guideAside).getByRole('button', { name: '展开填写参考示例' })).toBeTruthy();
+
+    // 框外 .itei-field__note 仅保留“国际当前先进指标水平” 1 处硬约束，短提示并入标题，示例进 placeholder
+    const notes = Array.from(document.querySelectorAll('.itei-field__note'));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.textContent).toContain('已备案');
+    expect(document.body.textContent).toContain('（核心技术参数，可分行）');
+    expect(document.body.textContent).toContain('证明材料（选填）');
+    expect(document.body.textContent).toContain('证明材料压缩包（选填）');
+    expect((document.getElementById('field-whole-indicator') as HTMLTextAreaElement).placeholder).toContain(
+      '空间分辨率',
+    );
+  });
+
+  it('4. 医院侧严格保留 7 项原文标题（Q8），固定展示“攻关装备 1”卡片头，选择“暂未配置”时隐藏品牌及装机年份并在提交时清空', async () => {
+    const payloads: unknown[] = [];
+    mockOpenFormFetch(payloads);
+    window.history.replaceState(null, '', '/f/instrument-survey-2026?side=hospital');
+
+    await act(async () => {
+      renderAntd(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-hospitalName')!, {
+        target: { value: '中国医学科学院北京协和医院' },
+      });
+      fireEvent.change(document.getElementById('field-department')!, {
+        target: { value: '放射科' },
+      });
+      fireEvent.change(document.getElementById('field-expertName')!, {
+        target: { value: '陈主任' },
+      });
+      fireEvent.change(document.getElementById('field-title')!, {
+        target: { value: '主任医师' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '010-69156114' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+
+    // 单项也固定展示“攻关装备 1”卡片头，7 项字段原文逐字一致
+    expect(screen.getByText('攻关装备 1')).toBeTruthy();
+    const expectedLabels = [
+      '您认为哪些高端医疗装备还需要攻关',
+      '解决何种重大疾病？',
+      '您当前使用的装备是进口还是国产',
+      '品牌及装机年份',
+      '该装备存在哪些问题',
+      '对未来攻关的高端医疗装备具体功能和性能要求',
+      '装备攻关后是否愿意在临床上试用及推广',
+    ];
+    expect(HOSPITAL_DEMAND_FIELD_DEFS.map((d) => d.label)).toEqual(expectedLabels);
+    for (const lbl of expectedLabels) {
+      expect(document.body.textContent).toContain(lbl);
+    }
+
+    // 先在“品牌及装机年份”输入旧内容，随后切换“暂未配置” -> 输入框隐藏且提交载荷中自动清空为 ''
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-demands-0-equipmentName')!, {
+        target: { value: '无液氦脑磁图仪' },
+      });
+      fireEvent.change(document.getElementById('field-demands-0-targetDisease')!, {
+        target: { value: '难治性癫痫术前无创定位' },
+      });
+      fireEvent.change(document.getElementById('field-demands-0-brandAndYear')!, {
+        target: { value: '残留品牌年份文本' },
+      });
+      fireEvent.click(
+        within(document.getElementById('field-demands-0-currentOrigin')!).getByLabelText('暂未配置'),
+      );
+    });
+
+    expect(document.getElementById('field-demands-0-brandAndYear')).toBeNull();
+    expect(document.body.textContent).toContain('该装备存在哪些问题（选填）');
+
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-demands-0-futureRequirements')!, {
+        target: { value: '128通道常温原子磁力计阵列' },
+      });
+      fireEvent.click(
+        within(document.getElementById('field-demands-0-willingToTrial')!).getByLabelText('愿意'),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+    });
+
+    await waitFor(() => {
+      expect(payloads).toHaveLength(1);
+    });
+    const sent = payloads[0] as { answers: { demands: Array<{ brandAndYear: string }> } };
+    expect(sent.answers.demands[0]?.brandAndYear).toBe('');
+  });
+
+  it('5. 零部件/子表“所属环节”改为平铺单选、超长中文粘贴不静默截断、删除子表精确重排后续错误索引且 ZIP 按钮极简化（Q9）', async () => {
+    mockOpenFormFetch();
+    window.history.replaceState(null, '', '/f/instrument-survey-2026?side=whole');
+
+    await act(async () => {
+      renderAntd(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-enterprise')!, {
+        target: { value: '东软医疗系统股份有限公司' },
+      });
+      fireEvent.change(document.getElementById('field-contactName')!, {
+        target: { value: '刘工' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '13600136000' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+
+    // Q9: 极简 ZIP 按钮与单行提示
+    expect(screen.getByRole('button', { name: '选择 ZIP 压缩包' })).toBeTruthy();
+    expect(document.body.textContent).toContain('选填，限 1 个 .zip 文件，最大 50 MB');
+
+    // 超长粘贴 305 字到 techItem (上限 300) 不被浏览器 maxLength 静默截断，显示超限计数并触发明确报错
+    const overText = '超'.repeat(305);
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-productName')!, {
+        target: { value: '光子计数CT' },
+      });
+      fireEvent.click(screen.getByLabelText('创新产品'));
+      fireEvent.change(document.getElementById('field-whole-techItem')!, {
+        target: { value: overText },
+      });
+    });
+    expect((document.getElementById('field-whole-techItem') as HTMLInputElement).value).toHaveLength(
+      305,
+    );
+    expect(document.body.textContent).toContain('305 / 300（超出上限）');
+
+    // 添加 2 条配套部件：所属环节为平铺单选而非 <select>；制造第 2 条错误后删除第 1 条，第 2 条错误精确前移保留
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '添加配套部件' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '添加配套部件' }));
+    });
+
+    expect(document.querySelectorAll('select')).toHaveLength(0);
+    const sub0Cat = document.getElementById('field-subforms-0-category')!;
+    expect(sub0Cat.querySelectorAll('input[type="radio"]')).toHaveLength(5);
+
+    // 点击“核对信息”触发所有空配套项错误
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+    });
+    expect(
+      document.getElementById('field-subforms-1-techItem')?.closest('.itei-field')?.textContent,
+    ).toContain('错误：');
+
+    // 删除空的第 1 条配套部件（索引 0），原索引 1 前移为索引 0，其既有错误不被误清空
+    const deleteBtns = screen.getAllByRole('button', { name: '删除' });
+    await act(async () => {
+      fireEvent.click(deleteBtns[0]!);
+    });
+    expect(
+      document.getElementById('field-subforms-0-techItem')?.closest('.itei-field')?.textContent,
+    ).toContain('错误：');
+  });
+});

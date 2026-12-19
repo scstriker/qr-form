@@ -263,7 +263,7 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     expect(document.body.textContent).not.toContain('暂无配套部件');
     expect(screen.getAllByRole('button', { name: /添加配套部件/ })).toHaveLength(1);
     expect(
-      screen.getAllByRole('button', { name: '上传 ZIP（选填，限 1 个，最大 50 MB）' }),
+      screen.getAllByRole('button', { name: '选择 ZIP 压缩包' }),
     ).toHaveLength(1);
 
     // 5. 填写产品名称后点“上一步”回第 1 步再进第 2 步，已填内容完整保留
@@ -301,7 +301,7 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     expect(screen.getByRole('region', { name: '填报信息核对' })).toBeTruthy();
     const productReviewRegion = screen.getByRole('region', { name: '产品信息核对' });
     expect(productReviewRegion.textContent).toContain('双C形臂血管造影X射线机');
-    expect(productReviewRegion.textContent).not.toContain('证明材料');
+    expect(productReviewRegion.textContent).toContain('未填写');
     expect(screen.queryByRole('region', { name: '配套部件核对' })).toBeNull();
     expect(screen.queryByRole('region', { name: '证明材料压缩包核对' })).toBeNull();
 
@@ -422,12 +422,12 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     });
 
     await act(async () => {
-      fireEvent.change(document.getElementById('field-subforms-0-category')!, {
-        target: { value: '关键零部件' },
-      });
-      fireEvent.change(document.getElementById('field-subforms-1-category')!, {
-        target: { value: '关键零部件' },
-      });
+      fireEvent.click(
+        within(document.getElementById('field-subforms-0-category')!).getByLabelText('关键零部件'),
+      );
+      fireEvent.click(
+        within(document.getElementById('field-subforms-1-category')!).getByLabelText('关键零部件'),
+      );
     });
 
     await fillRequiredTechnicalInputs('subforms.0', {
@@ -543,9 +543,9 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
       fireEvent.change(document.getElementById('field-productName')!, {
         target: { value: '高速低噪声医疗CT模拟前端芯片' },
       });
-      fireEvent.change(document.getElementById('field-category')!, {
-        target: { value: '关键元器件（芯片级别）' },
-      });
+      fireEvent.click(
+        within(document.getElementById('field-category')!).getByLabelText('关键元器件（芯片级别）'),
+      );
     });
     await fillRequiredTechnicalInputs('part', {
       techItem: '256通道低功耗CT模拟前端ASIC',

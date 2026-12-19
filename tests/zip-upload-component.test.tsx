@@ -241,7 +241,7 @@ describe('Batch 2-C: ZipFileUpload, ReceiptView & purgeLegacyFillCaches', () => 
     const { container } = render(<ControlledUploadHarness />);
 
     const triggerBtn = screen.getByRole('button', {
-      name: '上传 ZIP（选填，限 1 个，最大 50 MB）',
+      name: '选择 ZIP 压缩包',
     });
     expect(triggerBtn).toBeTruthy();
 
@@ -472,7 +472,7 @@ describe('Batch 2-C: ZipFileUpload, ReceiptView & purgeLegacyFillCaches', () => 
   it('Test 5: disables new upload trigger and shows notice when quotaCanUpload is false without blocking text submission', () => {
     render(<ControlledUploadHarness quotaCanUpload={false} />);
     const btn = screen.getByRole('button', {
-      name: '上传 ZIP（选填，限 1 个，最大 50 MB）',
+      name: '选择 ZIP 压缩包',
     }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(screen.getByRole('status').textContent).toContain('继续填报并提交文字答卷');

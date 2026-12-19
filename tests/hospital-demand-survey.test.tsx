@@ -258,9 +258,13 @@ describe('医院侧《高端医疗装备需求调研表.xlsx》同构契约、�
         .map((b) => b.textContent?.trim()),
     ).toEqual(['填报信息', '需求信息', '核对提交']);
 
-    expect((screen.getByLabelText('医疗机构') as HTMLInputElement).checked).toBe(true);
+    expect(document.body.textContent).toContain('当前填报主体：医疗机构');
     const hospitalInput = document.getElementById('field-hospitalName') as HTMLInputElement;
     expect(hospitalInput.value).toBe('');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '切换填报主体' }));
+    });
+    expect((screen.getByLabelText('医疗机构') as HTMLInputElement).checked).toBe(true);
 
     // 填写医院专家信息后尝试误触切换为“整机企业”，应弹出防误丢确认框；点取消则保留医院填写内容
     await act(async () => {

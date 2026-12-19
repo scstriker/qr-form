@@ -241,7 +241,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
     }
   }, []);
 
-  // Immediately abort any in-flight XHR and invalidate late callbacks when generationKey changes
   useEffect(() => {
     if (previousGenerationRef.current !== generationKey) {
       previousGenerationRef.current = generationKey;
@@ -249,7 +248,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
     }
   }, [abortActiveOperation, generationKey]);
 
-  // Abort in-flight XHR and isolate pending async callbacks on unmount
   useEffect(() => {
     isUnmountedRef.current = false;
     return () => {
@@ -262,7 +260,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
     async (files: readonly File[]) => {
       if (disabled || files.length === 0) return;
 
-      // Cancel any prior upload or pre-flight validation before starting the new action
       abortActiveOperation();
       const opToken = operationTokenRef.current;
       const opGeneration = latestGenerationRef.current;
@@ -279,7 +276,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
 
       const maxBytes = Math.min(MAX_ZIP_UPLOAD_BYTES, ZIP_MAX_SINGLE_FILE_BYTES);
 
-      // Strictly reject multi-file drops or multi-file selections with zero network requests
       if (files.length > 1) {
         const first = files[0];
         emitChange({
@@ -310,7 +306,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
         return;
       }
 
-      // Pre-flight 1: Strict .zip extension check
       if (!hasValidZipExtension(originalName)) {
         emitChange({
           localId,
@@ -323,7 +318,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
         return;
       }
 
-      // Pre-flight 2: Exact 1..50,000,000 byte size check
       if (sizeBytes <= 0) {
         emitChange({
           localId,
@@ -348,7 +342,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
         return;
       }
 
-      // Pre-flight 3: Bounded-memory real outer ZIP container verification via Blob.slice()
       emitChange({
         localId,
         originalName,
@@ -391,7 +384,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
         return;
       }
 
-      // Pre-flight passed: stream raw binary File via XHR with strict HTTP 201 gate
       const xhr = new XMLHttpRequest();
       activeXhrRef.current = xhr;
       xhr.timeout = XHR_UPLOAD_TIMEOUT_MS;
@@ -426,7 +418,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
             status: 'uploading',
           });
         } else {
-          // 100% bytes sent, awaiting server R2 + D1 verification and HTTP 201 fileId
           emitChange({
             localId,
             originalName,
@@ -457,7 +448,6 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
 
         const body = parseJsonSafe(xhr.responseText);
 
-        // Strict HTTP 201 Gate: ONLY status 201 with non-empty fileId sets status 'done'
         if (
           xhr.status === 201 &&
           body !== null &&
@@ -637,7 +627,7 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
         accept=".zip,application/zip,application/x-zip-compressed"
         disabled={uploadTriggerDisabled}
         className="itei-upload-input-hidden"
-        aria-label="上传 ZIP（选填，限 1 个，最大 50 MB）"
+        aria-label="选择 ZIP 压缩包"
         onChange={handleInputChange}
       />
 
@@ -650,10 +640,14 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
               disabled={uploadTriggerDisabled}
               onClick={handleOpenPicker}
             >
-              上传 ZIP（选填，限 1 个，最大 50 MB）
+              选择 ZIP 压缩包
             </button>
           </div>
-          {!quotaCanUpload && (
+          {quotaCanUpload ? (
+            <div className="itei-zip-upload__hint">
+              选填，限 1 个 .zip 文件，最大 50 MB
+            </div>
+          ) : (
             <div className="itei-zip-upload__hint" role="status">
               当前项目附件存储空间已满，暂不接收附件上传，您可直接继续填报并提交文字答卷。
             </div>

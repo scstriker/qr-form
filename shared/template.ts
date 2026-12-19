@@ -148,8 +148,13 @@ export const HOSPITAL_SOURCE_EXCEL_HEADERS = [
 export interface TechnicalFieldDef {
   key: TechnicalFieldKey;
   label: string;
+  /** 表单标题同行轻量修饰语（不影响校验错误名、核对表头与导出表头） */
+  uiLabelSuffix?: string;
+  /** 框内高对比度格式范例提示 */
+  placeholder?: string;
   required: boolean;
   maxLength: number;
+  /** 仅用于不可随打字消失的硬性合规约束（全表仅保留国际先进指标 1 处） */
   requirementNote?: string;
   /** 严格对应原 Excel 征集表第 2 行逐字表头原文 */
   excelHeader: string;
@@ -162,6 +167,7 @@ export const TECHNICAL_FIELD_DEFS: readonly TechnicalFieldDef[] = [
   {
     key: 'techItem',
     label: '主要产品/技术',
+    placeholder: '例：双C形臂血管造影X射线机',
     required: true,
     maxLength: 300,
     excelHeader: '主要产品/技术',
@@ -169,50 +175,54 @@ export const TECHNICAL_FIELD_DEFS: readonly TechnicalFieldDef[] = [
   {
     key: 'indicator',
     label: '指标名称',
+    uiLabelSuffix: '（核心技术参数，可分行）',
+    placeholder: '每行填写一项核心参数，例：\n空间分辨率\n动态范围\n图像采集速率',
     required: true,
     maxLength: 4000,
-    requirementNote: '参数须为核心技术指标，可分行填写',
     excelHeader: '指标名称\n（参数必须是核心技术指标）',
   },
   {
     key: 'intl',
     label: '国际当前先进指标水平',
+    placeholder:
+      '例：德国西门子 ARTIS icono biplane：\n空间分辨率 5lp/mm\n动态范围 16bit\n图像采集速率 30fps',
     required: true,
     maxLength: 4000,
-    requirementNote: '须写明国家、机构、企业产品及型号，且须为已备案的企业产品',
+    requirementNote: '须写明国家、企业名称、产品型号（须为已备案产品）',
     excelHeader:
       '国际当前\n先进指标水平\n（国家+机构，产品）\n必须是企业的产品，有型号，已备案',
   },
   {
     key: 'domestic',
     label: '国内当前指标水平',
+    placeholder: '写明国内机构及产品/样机指标；国内暂无产品或样机时请如实注明',
     required: true,
     maxLength: 4000,
-    requirementNote: '写明机构及产品或样机，国内暂无时请如实说明',
     excelHeader: '国内当前指标水平\n（机构，产品/样机）',
   },
   {
     key: 'goal2030',
     label: '阶段性目标（2030）',
+    placeholder: '与指标名称逐项对应，例：\n空间分辨率 ≥ 4.8lp/mm\n动态范围 ≥ 16bit',
     required: true,
     maxLength: 4000,
-    requirementNote: '与指标名称逐项对应',
     excelHeader: '阶段性目标（2030）',
   },
   {
     key: 'goal2035',
     label: '最终目标（2035）',
+    placeholder: '与指标名称逐项对应，例：\n空间分辨率 ≥ 5.5lp/mm\n动态范围 ≥ 16bit',
     required: true,
     maxLength: 4000,
-    requirementNote: '与指标名称逐项对应',
     excelHeader: '最终目标（2035）',
   },
   {
     key: 'evidence',
     label: '证明材料',
+    uiLabelSuffix: '（选填）',
+    placeholder: '选填公开备案链接、注册证号或文字说明',
     required: false,
     maxLength: 4000,
-    requirementNote: '选填链接或文字说明',
     excelHeader: '证明材料\n（链接，截图）',
   },
 ] as const;
@@ -231,7 +241,7 @@ export interface HospitalDemandFieldDef {
 }
 
 /**
- * 医院侧 7 项临床装备攻关需求字段字典（严格对应《高端医疗装备需求调研表.xlsx》G1:M1）
+ * 医院侧 7 项临床装备攻关需求字段字典（严格保留《高端医疗装备需求调研表.xlsx》G1:M1 原文标题）
  */
 export const HOSPITAL_DEMAND_FIELD_DEFS: readonly HospitalDemandFieldDef[] = [
   {
@@ -239,8 +249,7 @@ export const HOSPITAL_DEMAND_FIELD_DEFS: readonly HospitalDemandFieldDef[] = [
     label: '您认为哪些高端医疗装备还需要攻关',
     control: 'text',
     maxLength: 200,
-    placeholder: '请输入需攻关的高端医疗装备名称（每项填写一个装备）',
-    requirementNote: '每项填写一个装备；如有多个装备需求，可点击下方“添加攻关装备”分项填写',
+    placeholder: '请输入需攻关的高端医疗装备名称（每项填写一个装备，多项可点击下方添加）',
     excelHeader: '您认为哪些高端医疗装备还需要攻关（一个装备按照一行填写）',
   },
   {
@@ -263,7 +272,7 @@ export const HOSPITAL_DEMAND_FIELD_DEFS: readonly HospitalDemandFieldDef[] = [
     label: '品牌及装机年份',
     control: 'text',
     maxLength: 300,
-    placeholder: '如：西门子 2019年、联影 2023年（暂未配置可免填）',
+    placeholder: '例：西门子 2019年、联影 2023年',
     optionalWhenNotEquipped: true,
     excelHeader: '品牌及装机年份',
   },
@@ -272,7 +281,7 @@ export const HOSPITAL_DEMAND_FIELD_DEFS: readonly HospitalDemandFieldDef[] = [
     label: '该装备存在哪些问题',
     control: 'textarea',
     maxLength: 4000,
-    placeholder: '如临床性能瓶颈、核心部件维保受限、软件开放性或收费高等问题（暂未配置可填临床替代方案痛点或免填）',
+    placeholder: '例：临床性能瓶颈、核心部件维保受限、软件开放性或使用成本等问题',
     optionalWhenNotEquipped: true,
     excelHeader: '该装备存在哪些问题',
   },
@@ -323,7 +332,7 @@ export interface HospitalFillGuideSpec {
 }
 
 /**
- * 整机侧、部件侧与医院侧按需展开的“填写说明”格式参考示例
+ * 整机侧、部件侧与医院侧常驻对照“填写参考示例”
  */
 export const FILL_GUIDE_EXAMPLES: {
   readonly whole: FillGuideBranchSpec;
@@ -331,8 +340,8 @@ export const FILL_GUIDE_EXAMPLES: {
   readonly hospital: HospitalFillGuideSpec;
 } = {
   whole: {
-    heading: '整机企业填写格式参考（仅供格式参考）',
-    disclaimer: '以下示例内容整理自公开资料，具体数值不一定准确，仅供填报格式参考。',
+    heading: '整机企业填写参考示例',
+    disclaimer: '以下为格式示意（仅供填报格式参考），请结合实际数据填写。',
     scopeNote:
       '新产品包括国内短板明显、亟需自主攻关的产品，以及前沿创新性产品或颠覆性产品。',
     productNameExample: '血管造影X射线机',
@@ -384,8 +393,8 @@ export const FILL_GUIDE_EXAMPLES: {
     ],
   },
   part: {
-    heading: '零部件企业填写格式参考（仅供格式参考）',
-    disclaimer: '以下示例内容整理自公开资料，具体数值不一定准确，仅供填报格式参考。',
+    heading: '零部件企业填写参考示例',
+    disclaimer: '以下为格式示意（仅供填报格式参考），请结合实际数据填写。',
     scopeNote:
       '新产品包括国内短板明显、亟需自主攻关的产品，以及前沿创新性产品或颠覆性产品。',
     productNameExample: 'DSA数字平板探测器',
@@ -406,8 +415,8 @@ export const FILL_GUIDE_EXAMPLES: {
     },
   },
   hospital: {
-    heading: '医疗机构临床需求调研填写参考（仅供格式参考）',
-    disclaimer: '以下为格式示意，请结合所在临床科室真实诊疗与在用装备体验填写。',
+    heading: '医疗机构临床需求填写参考示例',
+    disclaimer: '以下为格式示意（仅供填报格式参考），请结合实际数据填写。',
     scopeNote:
       '每一个装备需求独立成项，导出汇总表时将自动按“一个装备一行”展开；若有多项装备需要攻关，可点击“添加攻关装备”一次提交多项。',
     expertMetaExample: {
@@ -514,7 +523,7 @@ export const FORM_TEMPLATE: FormTemplate = {
       id: 'category',
       label: '所属环节',
       section: '产品及技术指标',
-      type: 'select',
+      type: 'radio',
       required: false,
       options: MEDICAL_CATEGORY_FIELD_OPTIONS,
       excelColumn: '所属环节',
@@ -526,7 +535,7 @@ export const FORM_TEMPLATE: FormTemplate = {
       type: 'textarea',
       required: false,
       maxLength: 300,
-      placeholder: '请输入该部件配套的整机装备名称',
+      placeholder: '例：双C形臂血管造影X射线机、256排螺旋CT（可填写整机名称、型号或整机企业）',
       excelColumn: '配套整机产品',
     },
     {
@@ -538,7 +547,7 @@ export const FORM_TEMPLATE: FormTemplate = {
       accept: ['zip'],
       maxCount: 1,
       maxSizeMB: 50,
-      helpText: '选填，支持上传 1 个 .zip 压缩包（最大 50 MB）。',
+      helpText: '选填，限 1 个 .zip 文件，最大 50 MB',
       excelColumn: '证明材料压缩包',
     },
   ],

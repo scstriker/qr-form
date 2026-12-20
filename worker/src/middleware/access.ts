@@ -13,8 +13,13 @@ export const SESSION_COOKIE_SECURE = '__Secure-iteiform_session';
 export const SESSION_COOKIE_HTTP = 'iteiform_session';
 export const SESSION_MAX_AGE_SECONDS = 28_800; // 8 hours
 
-const UPSTREAM_COOKIE_SECURE = '__Secure-better-auth.session_token';
-const UPSTREAM_COOKIE_HTTP = 'better-auth.session_token';
+// Only for the identity bindings. Browsers must present the form's own cookie.
+const UPSTREAM_COOKIE_NAMES = [
+  '__Secure-iteinav.session_token',
+  'iteinav.session_token',
+  '__Secure-better-auth.session_token',
+  'better-auth.session_token',
+];
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -148,7 +153,7 @@ export function buildClearSessionCookieHeader(requestUrl: string, path: '/api/ma
 }
 
 export function formatUpstreamCookie(token: string): string {
-  return `${UPSTREAM_COOKIE_SECURE}=${token}; ${UPSTREAM_COOKIE_HTTP}=${token}`;
+  return UPSTREAM_COOKIE_NAMES.map((name) => `${name}=${token}`).join('; ');
 }
 
 export function extractBetterAuthTokenFromSetCookie(headers: Headers): string | null {
@@ -162,6 +167,8 @@ export function extractBetterAuthTokenFromSetCookie(headers: Headers): string | 
     }
   }
 
+  // ITEINav can issue a new session and expire the legacy cookie in one response.
+  const tokens = new Map<string, string>();
   for (const headerLine of candidates) {
     const firstPart = headerLine.split(';')[0]?.trim() ?? '';
     const eqIndex = firstPart.indexOf('=');
@@ -170,9 +177,13 @@ export function extractBetterAuthTokenFromSetCookie(headers: Headers): string | 
     }
     const name = firstPart.slice(0, eqIndex).trim();
     const value = firstPart.slice(eqIndex + 1).trim();
-    if ((name === UPSTREAM_COOKIE_SECURE || name === UPSTREAM_COOKIE_HTTP) && value) {
-      return value;
+    if (value && !/;\s*Max-Age=0\s*(?:;|$)/i.test(headerLine)) {
+      tokens.set(name, value);
     }
+  }
+  for (const name of UPSTREAM_COOKIE_NAMES) {
+    const token = tokens.get(name);
+    if (token) return token;
   }
   return null;
 }

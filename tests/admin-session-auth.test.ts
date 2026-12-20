@@ -31,7 +31,7 @@ interface MockIdentityState {
   failSignOut: boolean;
 }
 
-function createMockIdentity() {
+function createMockIdentity(prefix = 'better-auth') {
   const state: MockIdentityState = {
     accounts: new Map([
       [
@@ -73,8 +73,8 @@ function createMockIdentity() {
       const name = part.slice(0, idx).trim();
       const val = part.slice(idx + 1).trim();
       if (
-        name === '__Secure-better-auth.session_token' ||
-        name === 'better-auth.session_token'
+        name === `__Secure-${prefix}.session_token` ||
+        name === `${prefix}.session_token`
       ) {
         return val;
       }
@@ -124,13 +124,13 @@ function createMockIdentity() {
         }
         const token = `tok-${tokenSeq++}`;
         state.sessions.set(token, match.email.toLowerCase());
-        return new Response(JSON.stringify({ token, user: { id: match.id } }), {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-            'Set-Cookie': `__Secure-better-auth.session_token=${token}; HttpOnly; Secure; SameSite=Lax; Path=/`,
-          },
-        });
+        const headers = new Headers({ 'Content-Type': 'application/json' });
+        const domain = prefix === 'iteinav' ? '; Domain=.sensor-cloud.org' : '';
+        headers.append('Set-Cookie', `__Secure-${prefix}.session_token=${token}; HttpOnly; Secure; SameSite=Lax; Path=/${domain}`);
+        if (prefix === 'iteinav') {
+          headers.append('Set-Cookie', '__Secure-better-auth.session_token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+        }
+        return new Response(JSON.stringify({ token, user: { id: match.id } }), { headers });
       }
 
       if (url.pathname === '/api/auth/sign-out' && req.method === 'POST') {
@@ -207,6 +207,52 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
     expect((await overview('external@example.org.invalid')).status).toBe(403);
     env.ADMIN_EMAIL = 'external@example.org, *';
     expect((await overview('external@example.org')).status).toBe(403);
+  });
+
+  it('handles the new ITEINav cookie and legacy deletion through login, overview and logout', async () => {
+    const nav = createMockIdentity('iteinav');
+    const bindings = { ...env, IDENTITY: nav.identity, AUTH_SERVICE: nav.authService };
+    const origin = 'https://form.sensor-cloud.org';
+    const api = origin + '/api/manage/v1';
+    const login = await app.fetch(new Request(api + '/auth/login', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: TEST_ADMIN_EMAIL, password: TEST_ADMIN_PASS }),
+    }), bindings);
+    expect(login.status).toBe(200);
+    const header = login.headers.get('Set-Cookie');
+    expect(header).not.toMatch(/Domain=|session_token/i);
+    const cookie = extractSetCookiePair(header);
+    expect(cookie).toBe('__Secure-iteiform_session=tok-1');
+    const overview = (value: string) => app.fetch(new Request(api + '/overview', {
+      headers: { Cookie: value },
+    }), bindings);
+    expect((await overview('__Secure-iteinav.session_token=tok-1')).status).toBe(401);
+    const result = await overview(cookie);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ adminEmail: TEST_ADMIN_EMAIL, authMode: 'session' });
+    const logout = await app.fetch(new Request(api + '/auth/logout', {
+      method: 'POST', headers: { Origin: origin, Cookie: cookie },
+    }), bindings);
+    expect(logout.status).toBe(200);
+    expect(nav.state.sessions.size).toBe(0);
+    expect((await overview(cookie)).status).toBe(401);
+  });
+
+  it.each([
+    [200, 502, 'IDENTITY_SESSION_FAILED'],
+    [503, 502, 'IDENTITY_SESSION_FAILED'],
+    [429, 429, 'RATE_LIMITED'],
+  ] as const)('distinguishes upstream %i without a session from bad credentials', async (status, expected, code) => {
+    const origin = 'https://form.sensor-cloud.org';
+    const result = await app.fetch(new Request(origin + '/api/manage/v1/auth/login', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: TEST_ADMIN_EMAIL, password: TEST_ADMIN_PASS }),
+    }), { ...env, AUTH_SERVICE: { async fetch() { return new Response(null, { status }); } } });
+    expect(result.status).toBe(expected);
+    expect(await result.json()).toMatchObject({ code });
+    expect(result.headers.get('Set-Cookie')).toBeNull();
   });
 
   it('checks membership both at password login and on every session request', async () => {
@@ -484,7 +530,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
 
     // Upstream session must have been revoked via /api/auth/sign-out
     expect(mockId.state.signOutCalls).toHaveLength(1);
-    expect(mockId.state.signOutCalls[0]?.cookie).toBe(
+    expect(mockId.state.signOutCalls[0]?.cookie).toContain(
       '__Secure-better-auth.session_token=tok-1; better-auth.session_token=tok-1',
     );
     expect(mockId.state.sessions.size).toBe(0);
@@ -608,7 +654,7 @@ describe('Batch 5 Backend: ITEINav Shared Account System (Service Bindings + Adm
       username: TEST_ADMIN_USERNAME,
       authMode: 'session',
     });
-    expect(mockId.state.lastSessionCookieArg).toBe(
+    expect(mockId.state.lastSessionCookieArg).toContain(
       '__Secure-better-auth.session_token=tok-1; better-auth.session_token=tok-1',
     );
 

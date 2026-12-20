@@ -181,7 +181,11 @@ export function createAdminAuthRoutes(mode: 'session' | 'access'): Hono<{ Bindin
       }),
     );
 
-    if (!upstreamRes.ok) {
+    if (upstreamRes.status === 429) {
+      c.header('Retry-After', upstreamRes.headers.get('Retry-After') || '60');
+      return c.json({ code: 'RATE_LIMITED', error: '错误：登录过于频繁，请稍后再试' }, 429);
+    }
+    if ([400, 401, 403].includes(upstreamRes.status)) {
       return c.json(
         {
           code: 'INVALID_CREDENTIALS',
@@ -191,14 +195,14 @@ export function createAdminAuthRoutes(mode: 'session' | 'access'): Hono<{ Bindin
       );
     }
 
-    const token = extractBetterAuthTokenFromSetCookie(upstreamRes.headers);
+    const token = upstreamRes.ok ? extractBetterAuthTokenFromSetCookie(upstreamRes.headers) : null;
     if (!token) {
       return c.json(
         {
-          code: 'INVALID_CREDENTIALS',
-          error: '错误：管理员邮箱或密码不正确',
+          code: 'IDENTITY_SESSION_FAILED',
+          error: '错误：统一身份服务未能建立登录会话，请稍后重试',
         },
-        401,
+        502,
       );
     }
 

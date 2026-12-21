@@ -365,7 +365,7 @@ function createMockR2Bucket(options?: { ignoreGetRange?: boolean }) {
   return { objects, put, get, delete: deleteSpy };
 }
 
-describe('Batch 1-D: 50 MB Real ZIP Streaming Uploader & Filename Sanitization (stream-upload.ts & receipt.ts)', () => {
+describe('Batch 1-D: 10 MB Real ZIP Streaming Uploader & Filename Sanitization (stream-upload.ts & receipt.ts)', () => {
   let unhandledRejections: unknown[] = [];
   const onUnhandled = (reason: unknown) => unhandledRejections.push(reason);
 
@@ -381,7 +381,7 @@ describe('Batch 1-D: 50 MB Real ZIP Streaming Uploader & Filename Sanitization (
   });
 
   it('accepts valid Deflate ZIPs with mixed inner files (.exe/.pdf/.jpg), comments, uppercase .ZIP, encrypted bit, ZIP64, and 1-byte chunks', async () => {
-    expect(MAX_UPLOAD_BYTES).toBe(50_000_000);
+    expect(MAX_UPLOAD_BYTES).toBe(10_000_000);
     const bucket = createMockR2Bucket();
 
     // 1. fflate Deflate ZIP with .exe, .pdf, .jpg, directory entry, and archive comment
@@ -479,7 +479,7 @@ describe('Batch 1-D: 50 MB Real ZIP Streaming Uploader & Filename Sanitization (
     expect(fullGetBucket.get).toHaveBeenCalledTimes(1);
   });
 
-  it('streams an exact 50,000,000-byte valid ZIP with bounded memory (no whole-file buffering) and rejects 50,000,001 bytes with 413', async () => {
+  it('streams an exact 10,000,000-byte valid ZIP with bounded memory (no whole-file buffering) and rejects 10,000,001 bytes with 413', async () => {
     let streamedBytesToR2 = 0;
     let r2PutCalls = 0;
     const arrayBufferSpy = vi.spyOn(Response.prototype, 'arrayBuffer');
@@ -504,29 +504,29 @@ describe('Batch 1-D: 50 MB Real ZIP Streaming Uploader & Filename Sanitization (
     };
 
     const heapBefore = process.memoryUsage().heapUsed;
-    const exact50MBResult = await streamValidatedUploadToR2({
-      body: createExactSizeStreamingZip(50_000_000),
-      contentLengthHeader: '50000000',
-      fileName: 'exact-50mb-package.zip',
+    const exact10MBResult = await streamValidatedUploadToR2({
+      body: createExactSizeStreamingZip(10_000_000),
+      contentLengthHeader: '10000000',
+      fileName: 'exact-10mb-package.zip',
       bucket: streamingSinkBucket,
-      r2Key: 'uploads/2026-12/exact-50mb.zip',
+      r2Key: 'uploads/2026-12/exact-10mb.zip',
     });
     const heapAfter = process.memoryUsage().heapUsed;
 
-    expect(exact50MBResult).toEqual({
-      r2Key: 'uploads/2026-12/exact-50mb.zip',
+    expect(exact10MBResult).toEqual({
+      r2Key: 'uploads/2026-12/exact-10mb.zip',
       mimeType: 'application/zip',
       extension: 'zip',
-      sizeBytes: 50_000_000,
+      sizeBytes: 10_000_000,
       entryCount: 1,
     });
-    expect(streamedBytesToR2).toBe(50_000_000);
+    expect(streamedBytesToR2).toBe(10_000_000);
     expect(r2PutCalls).toBe(1);
     expect(arrayBufferSpy).not.toHaveBeenCalled();
     expect(heapAfter - heapBefore).toBeLessThan(15_000_000);
     arrayBufferSpy.mockRestore();
 
-    // 50,000,001 bytes -> 413 FILE_TOO_LARGE with r2Written === false
+    // 10,000,001 bytes -> 413 FILE_TOO_LARGE with r2Written === false
     let overLimitCancelled = false;
     await expect(
       streamValidatedUploadToR2({
@@ -535,7 +535,7 @@ describe('Batch 1-D: 50 MB Real ZIP Streaming Uploader & Filename Sanitization (
             overLimitCancelled = true;
           },
         }),
-        contentLengthHeader: '50000001',
+        contentLengthHeader: '10000001',
         fileName: 'too-large.zip',
         bucket: streamingSinkBucket,
         r2Key: 'uploads/2026-12/too-large.zip',

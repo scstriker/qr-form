@@ -23,8 +23,8 @@ import type {
 
 export const MEDICAL_TEMPLATE_VERSION = 'medical-equip-v1' as const;
 
-/** 单个 ZIP 证明材料最大上传字节数（50 MB 十进制） */
-export const MAX_ZIP_UPLOAD_BYTES = 50_000_000 as const;
+/** 单个 ZIP 证明材料最大上传字节数（10 MB 十进制，仅约束新上传） */
+export const MAX_ZIP_UPLOAD_BYTES = 10_000_000 as const;
 
 /** 项目总 R2 附件存储配额上限（5 GB 十进制） */
 export const PROJECT_QUOTA_LIMIT_BYTES = 5_000_000_000 as const;
@@ -348,7 +348,7 @@ export const FILL_GUIDE_EXAMPLES: {
     productNameExample: '血管造影X射线机',
     productTypeExample: '短板产品（或创新产品）',
     evidenceZipExample:
-      '可将整机及配套部件的备案截图、检测报告、彩页等打包为 1 个 .zip 文件（最大 50 MB）选填上传',
+      '可将整机及配套部件的备案截图、检测报告、彩页等打包为 1 个 .zip 文件（最大 10 MB）选填上传',
     primaryExample: {
       title: '整机主产品示例',
       categoryLabel: '整机',
@@ -405,7 +405,7 @@ export const FILL_GUIDE_EXAMPLES: {
     productNameExample: 'DSA数字平板探测器',
     supportingMachineExample: '双C形臂血管造影X射线机（DSA）',
     evidenceZipExample:
-      '可将产品备案截图、第三方检测报告、彩页等打包为 1 个 .zip 文件（最大 50 MB）选填上传',
+      '可将产品备案截图、第三方检测报告、彩页等打包为 1 个 .zip 文件（最大 10 MB）选填上传',
     primaryExample: {
       title: '独立部件/材料/元器件示例',
       categoryLabel: '关键零部件',
@@ -553,8 +553,8 @@ export const FORM_TEMPLATE: FormTemplate = {
       required: false,
       accept: ['zip'],
       maxCount: 1,
-      maxSizeMB: 50,
-      helpText: '选填，限 1 个 .zip 文件，最大 50 MB',
+      maxSizeMB: 10,
+      helpText: '选填，限 1 个 .zip 文件，最大 10 MB',
       excelColumn: '证明材料压缩包',
     },
   ],

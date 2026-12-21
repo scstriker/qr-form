@@ -259,6 +259,9 @@ describe('医院侧《高端医疗装备需求调研表.xlsx》同构契约、�
     ).toEqual(['填报信息', '需求信息', '核对提交']);
 
     expect(document.body.textContent).toContain('当前填报主体：医疗机构');
+    expect(
+      screen.getByRole('link', { name: '下载高端医疗装备需求调研表' }).getAttribute('download'),
+    ).toBe('高端医疗装备需求调研表.pdf');
     const hospitalInput = document.getElementById('field-hospitalName') as HTMLInputElement;
     expect(hospitalInput.value).toBe('');
     await act(async () => {

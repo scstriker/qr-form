@@ -1,6 +1,6 @@
 import { validateAndSanitizeZipFileName } from './receipt';
 
-export const MAX_UPLOAD_BYTES = 50_000_000;
+export const MAX_UPLOAD_BYTES = 10_000_000;
 
 const LFH_FIXED_BYTES = 30;
 const CDH_FIXED_BYTES = 46;
@@ -405,7 +405,7 @@ function parseValidatedContentLength(
     throw new UploadValidationError(
       413,
       'FILE_TOO_LARGE',
-      `错误：压缩包超过 ${formatMaxBytesLabel(maxBytes)} 上限，请精简或分卷压缩后重试`,
+      `错误：压缩包超过 ${formatMaxBytesLabel(maxBytes)} 上限，请精简后重试`,
       false,
     );
   }
@@ -1035,7 +1035,7 @@ async function verifyZipContainerStructure(params: {
 }
 
 /**
- * Streams a validated <= 50 MB authentic `.zip` container directly into R2 via
+ * Streams a validated <= 10 MB authentic `.zip` container directly into R2 via
  * `FixedLengthStream` with bounded memory (< 2 MiB) and zero whole-file buffering,
  * verifying LFH prefix before R2 write and full EOCD + Central Directory integrity after write.
  */

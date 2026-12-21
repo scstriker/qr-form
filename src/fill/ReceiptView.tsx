@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from 'antd';
+import type { MedicalSubmissionAnswers } from '../../shared/schema-types';
+import { formatBeijingTimestamp } from '../../shared/pdf/beijing-time';
+
+export interface ReceiptDownloadPayload {
+  receipt: string;
+  seq: number;
+  submittedAt: number;
+  answers: MedicalSubmissionAnswers;
+  attachment?: { originalName: string; sizeBytes: number } | null;
+}
 
 export interface ReceiptViewProps {
   receipt: string;
@@ -8,25 +18,7 @@ export interface ReceiptViewProps {
   submittedAt?: number;
   unitLabel?: string;
   respondentTypeLabel?: string;
-}
-
-const BEIJING_OFFSET_SECONDS = 8 * 3600;
-
-function formatBeijingTimestamp(epochValue?: number): string | null {
-  if (epochValue === undefined || !Number.isFinite(epochValue) || epochValue <= 0) {
-    return null;
-  }
-  const seconds =
-    epochValue > 1e11 ? Math.floor(epochValue / 1000) : Math.floor(epochValue);
-  const shifted = new Date((seconds + BEIJING_OFFSET_SECONDS) * 1000);
-  if (Number.isNaN(shifted.getTime())) return null;
-  const yyyy = shifted.getUTCFullYear();
-  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(shifted.getUTCDate()).padStart(2, '0');
-  const hh = String(shifted.getUTCHours()).padStart(2, '0');
-  const min = String(shifted.getUTCMinutes()).padStart(2, '0');
-  const ss = String(shifted.getUTCSeconds()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
+  downloadPayload?: ReceiptDownloadPayload | null;
 }
 
 async function copyReceiptToClipboard(text: string): Promise<boolean> {
@@ -60,6 +52,18 @@ async function copyReceiptToClipboard(text: string): Promise<boolean> {
   }
 }
 
+function triggerBrowserDownload(blob: Blob, filename: string, objectUrls: string[]): void {
+  const url = URL.createObjectURL(blob);
+  objectUrls.push(url);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
+
 export const ReceiptView: React.FC<ReceiptViewProps> = ({
   receipt,
   onReset,
@@ -67,18 +71,38 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
   submittedAt,
   unitLabel,
   respondentTypeLabel,
+  downloadPayload,
 }) => {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
+  const [downloadState, setDownloadState] = useState<'idle' | 'working' | 'failed'>('idle');
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const objectUrlsRef = useRef<string[]>([]);
+  const generationTokenRef = useRef(0);
+  const cachedPdfRef = useRef<Blob | null>(null);
+
+  const revokeObjectUrls = useCallback(() => {
+    for (const url of objectUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke failures in restricted environments.
+      }
+    }
+    objectUrlsRef.current = [];
+  }, []);
 
   useEffect(() => {
     return () => {
+      generationTokenRef.current += 1;
+      cachedPdfRef.current = null;
+      revokeObjectUrls();
       if (resetTimerRef.current !== null) {
         clearTimeout(resetTimerRef.current);
       }
     };
-  }, []);
+  }, [revokeObjectUrls]);
 
   const handleCopy = useCallback(async () => {
     const ok = await copyReceiptToClipboard(receipt);
@@ -100,6 +124,55 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
     }
   }, []);
 
+  const handleDownloadMergedPdf = useCallback(async () => {
+    if (!downloadPayload) {
+      setDownloadState('failed');
+      setDownloadError('错误：当前页没有可下载的提交内容，请重新填报后再次提交');
+      return;
+    }
+
+    const token = generationTokenRef.current + 1;
+    generationTokenRef.current = token;
+    setDownloadState('working');
+    setDownloadError(null);
+
+    try {
+      let blob = cachedPdfRef.current;
+      if (!blob) {
+        const [{ generateFilledSubmissionPdf, filledPdfFilename }, { loadPdfFontBytes }] =
+          await Promise.all([
+            import('../../shared/pdf/generate'),
+            import('./pdf-assets'),
+          ]);
+        if (generationTokenRef.current !== token) return;
+        const fontBytes = await loadPdfFontBytes();
+        if (generationTokenRef.current !== token) return;
+        const pdfBytes = await generateFilledSubmissionPdf({
+          receipt: downloadPayload.receipt,
+          seq: downloadPayload.seq,
+          submittedAt: downloadPayload.submittedAt,
+          answers: downloadPayload.answers,
+          attachment: downloadPayload.attachment,
+          fontBytes,
+        });
+        if (generationTokenRef.current !== token) return;
+        blob = new Blob([pdfBytes], { type: 'application/pdf' });
+        cachedPdfRef.current = blob;
+        triggerBrowserDownload(blob, filledPdfFilename(downloadPayload.receipt), objectUrlsRef.current);
+      } else {
+        const { filledPdfFilename } = await import('../../shared/pdf/generate');
+        if (generationTokenRef.current !== token) return;
+        triggerBrowserDownload(blob, filledPdfFilename(downloadPayload.receipt), objectUrlsRef.current);
+      }
+      setDownloadState('idle');
+    } catch {
+      if (generationTokenRef.current !== token) return;
+      cachedPdfRef.current = null;
+      setDownloadState('failed');
+      setDownloadError('错误：完整表单生成失败，请在本页重试下载，无需重新提交');
+    }
+  }, [downloadPayload]);
+
   const formattedSubmittedAt = formatBeijingTimestamp(submittedAt);
   const hasSummaryRows =
     Boolean(unitLabel?.trim()) ||
@@ -119,7 +192,7 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
       </div>
 
       <p style={{ margin: '12px 0 0', color: 'var(--ink-muted)' }}>
-        请妥善留存以下回执号（可复制或打印保存），后续核对填报记录时可凭回执号查询。
+        请立即下载回执及完整表单。离开本页、刷新或重新填报后，系统无法再提供本次答卷下载。回执号仅供您自行留存，不能凭回执号在线补下载。
       </p>
 
       <div className="itei-receipt-box">
@@ -169,10 +242,27 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
       ) : null}
 
       <div className="itei-form-actions itei-no-print">
-        <div className="itei-form-actions__group">
+        <div className="itei-receipt-download-row">
           <button
             type="button"
             className="itei-upload-btn itei-upload-btn--primary"
+            disabled={!downloadPayload || downloadState === 'working'}
+            onClick={() => void handleDownloadMergedPdf()}
+          >
+            {downloadState === 'working' ? '正在生成 PDF…' : '下载回执及完整表单（PDF）'}
+          </button>
+          <span className="itei-must-download">请填报人务必下载！</span>
+        </div>
+        {downloadState === 'failed' && downloadError ? (
+          <p role="alert" className="itei-field__error" style={{ marginTop: 8 }}>
+            {downloadError}
+          </p>
+        ) : null}
+
+        <div className="itei-form-actions__group">
+          <button
+            type="button"
+            className="itei-upload-btn"
             onClick={() => void handleCopy()}
           >
             复制回执号
@@ -226,13 +316,16 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
         onCancel={() => setConfirmResetOpen(false)}
         onOk={() => {
           setConfirmResetOpen(false);
+          generationTokenRef.current += 1;
+          cachedPdfRef.current = null;
+          revokeObjectUrls();
           onReset();
         }}
         okText="确认重新填报"
         cancelText="取消"
       >
         <p style={{ margin: 0, lineHeight: 1.65 }}>
-          确认清空当前回执并重新填报？返回首页前请确认已保存或记录上方回执号。
+          确认清空当前回执并重新填报？离开本页后将无法再次下载本次完整表单，请确认已经下载保存。
         </p>
       </Modal>
     </section>

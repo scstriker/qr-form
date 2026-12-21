@@ -2,13 +2,13 @@
  * ITEIForm — 前后端同构、有界内存真实 ZIP 容器结构校验模块
  *
  * 严格遵循 PKWARE APPNOTE.TXT (ZIP / ZIP64) 容器规范：
- * - 单文件硬上限 50,000,000 字节（十进制 50 MB）；
+ * - 单文件硬上限 10,000,000 字节（十进制 10 MB，仅约束新上传）；
  * - 只校验外层真实 ZIP 容器结构完整性（扩展名 + LFH + EOCD/ZIP64 + 中央目录 + 偏移边界与 LFH 一致性）；
  * - 不限制压缩包内文件类型、嵌套格式或包内条目是否加密，不解压或执行包内任何文件；
  * - 流式上传（StreamingZipValidator）与浏览器端（validateZipBlob）全程保持 < 2 MB 有界内存，严禁整包缓冲。
  */
 
-export const ZIP_MAX_SINGLE_FILE_BYTES = 50_000_000 as const;
+export const ZIP_MAX_SINGLE_FILE_BYTES = 10_000_000 as const;
 
 export type ZipStructureErrorCode =
   | 'INVALID_EXTENSION'

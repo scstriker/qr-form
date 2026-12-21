@@ -470,7 +470,9 @@ describe('Batch 2 (TDD): 单行三主体入口、?side 折叠直达、左右双�
 
     // Q9: 极简 ZIP 按钮与单行提示
     expect(screen.getByRole('button', { name: '选择 ZIP 压缩包' })).toBeTruthy();
-    expect(document.body.textContent).toContain('选填，限 1 个 .zip 文件，最大 50 MB');
+    expect(document.body.textContent).toContain('选填，限 1 个 .zip 文件，最大 10 MB');
+    expect(screen.getByRole('link', { name: '下载整机产品征集表' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: '下载配套零部件征集表' })).toBeTruthy();
 
     // 超长粘贴 305 字到 techItem (上限 300) 不被浏览器 maxLength 静默截断，显示超限计数并触发明确报错
     const overText = '超'.repeat(305);

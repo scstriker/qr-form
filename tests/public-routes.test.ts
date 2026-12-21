@@ -43,7 +43,7 @@ function updateCrc32(crc: number, chunk: Uint8Array): number {
 
 /**
  * Generates an exact `totalArchiveBytes` valid single-entry STORED ZIP stream on the fly
- * using a shared 64 KiB zero chunk (< 100 KiB memory footprint even for 40~50 MB streams).
+ * using a shared 64 KiB zero chunk (< 100 KiB memory footprint even for 10 MB streams).
  */
 function createExactSizeStreamingZip(totalArchiveBytes: number): ReadableStream<Uint8Array> {
   const fileNameBytes = new TextEncoder().encode('payload.bin'); // 11 bytes
@@ -534,11 +534,11 @@ describe('Batch 2-A: Public Form Quota Status, Atomic 5GB ZIP Reservation & Read
     expect(zeroLenRes.status).toBe(400);
     expect(((await zeroLenRes.json()) as { code: string }).code).toBe('EMPTY_FILE');
 
-    const over50MbRes = await uploadZipBytes(new Uint8Array(128), {
+    const over10MbRes = await uploadZipBytes(new Uint8Array(128), {
       contentLengthOverride: String(MAX_ZIP_UPLOAD_BYTES + 1),
     });
-    expect(over50MbRes.status).toBe(413);
-    expect(((await over50MbRes.json()) as { code: string }).code).toBe('FILE_TOO_LARGE');
+    expect(over10MbRes.status).toBe(413);
+    expect(((await over10MbRes.json()) as { code: string }).code).toBe('FILE_TOO_LARGE');
 
     // B. 22-byte empty ZIP -> 415 EMPTY_OR_INVALID_ZIP & 0 quota
     const emptyZip = makeEmpty22ByteZip();
@@ -596,31 +596,31 @@ describe('Batch 2-A: Public Form Quota Status, Atomic 5GB ZIP Reservation & Read
     expect(harness.r2.store.size).toBe(1);
   });
 
-  it('Scenario 3: enforces atomic 5GB quota under concurrent 40MB uploads (1x 201 + 1x 507), and allows ready-attachment & no-attachment submits when quota is 100% full', async () => {
-    // Pre-seed 4,940,000,000 bytes (60 MB remaining out of 5,000,000,000 bytes)
-    seedAccountedQuotaBytes(4_940_000_000);
-    expect(await getAccountedBytes()).toBe(4_940_000_000);
+  it('Scenario 3: enforces atomic 5GB quota under concurrent 10MB uploads (1x 201 + 1x 507), and allows ready-attachment & no-attachment submits when quota is 100% full', async () => {
+    // Pre-seed 4,985,000,000 bytes (15 MB remaining out of 5,000,000,000 bytes)
+    seedAccountedQuotaBytes(4_985_000_000);
+    expect(await getAccountedBytes()).toBe(4_985_000_000);
 
-    const fortyMb = 40_000_000;
-    const make40MbRequest = (name: string) =>
+    const tenMb = 10_000_000;
+    const make10MbRequest = (name: string) =>
       new Request('https://form.sensor-cloud.org/api/v1/files', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/octet-stream',
-          'Content-Length': String(fortyMb),
+          'Content-Length': String(tenMb),
           'X-Form-Slug': slug,
           'X-Field-Id': EVIDENCE_ZIP_FIELD_ID,
           'X-File-Name': encodeURIComponent(name),
         },
-        body: createExactSizeStreamingZip(fortyMb),
+        body: createExactSizeStreamingZip(tenMb),
         // @ts-expect-error Node fetch duplex option required for ReadableStream body
         duplex: 'half',
       });
 
-    // Fire two concurrent 40 MB uploads against 60 MB remaining quota
+    // Fire two concurrent 10 MB uploads against 15 MB remaining quota
     const [resA, resB] = await Promise.all([
-      app.fetch(make40MbRequest('并发上传A.zip'), harness.env),
-      app.fetch(make40MbRequest('并发上传B.zip'), harness.env),
+      app.fetch(make10MbRequest('并发上传A.zip'), harness.env),
+      app.fetch(make10MbRequest('并发上传B.zip'), harness.env),
     ]);
 
     const statuses = [resA.status, resB.status].sort((a, b) => a - b);
@@ -630,7 +630,7 @@ describe('Batch 2-A: Public Form Quota Status, Atomic 5GB ZIP Reservation & Read
     const loserRes = resA.status === 507 ? resA : resB;
 
     const winnerFile = (await winnerRes.json()) as UploadedFileRef;
-    expect(winnerFile.sizeBytes).toBe(fortyMb);
+    expect(winnerFile.sizeBytes).toBe(tenMb);
 
     const loserBody = (await loserRes.json()) as { code: string; error: string };
     expect(loserBody).toEqual({
@@ -638,21 +638,21 @@ describe('Batch 2-A: Public Form Quota Status, Atomic 5GB ZIP Reservation & Read
       error: '错误：项目附件存储空间不足（总上限 5 GB），请移除附件后继续提交文字答卷',
     });
 
-    expect(await getAccountedBytes()).toBe(4_980_000_000);
+    expect(await getAccountedBytes()).toBe(4_995_000_000);
 
-    // Fill the remaining 20,000,000 bytes to reach exact 5,000,000,000 bytes (100% full)
-    const twentyMb = 20_000_000;
+    // Fill the remaining 5,000,000 bytes to reach exact 5,000,000,000 bytes (100% full)
+    const fiveMb = 5_000_000;
     const fillRes = await app.fetch(
       new Request('https://form.sensor-cloud.org/api/v1/files', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/octet-stream',
-          'Content-Length': String(twentyMb),
+          'Content-Length': String(fiveMb),
           'X-Form-Slug': slug,
           'X-Field-Id': EVIDENCE_ZIP_FIELD_ID,
-          'X-File-Name': encodeURIComponent('补满配额20MB.zip'),
+          'X-File-Name': encodeURIComponent('补满配额5MB.zip'),
         },
-        body: createExactSizeStreamingZip(twentyMb),
+        body: createExactSizeStreamingZip(fiveMb),
         // @ts-expect-error Node fetch duplex option required for ReadableStream body
         duplex: 'half',
       }),

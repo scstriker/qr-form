@@ -949,4 +949,37 @@ describe('Batch 2-B: Admin 5GB Quota Metrics, Pre-Pagination Type Filter, 24h At
       upgradedDb.close();
     }
   });
+
+  it('keeps admin download available for a historically bound ZIP larger than the new 10 MB upload limit', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const historicalBytes = new Uint8Array(12_000_000);
+    historicalBytes[0] = 0x50;
+    historicalBytes[1] = 0x4b;
+    historicalBytes[2] = 0x03;
+    historicalBytes[3] = 0x04;
+    const historical = await seedFile({
+      originalName: '历史大于10MB证明材料.zip',
+      mimeType: 'application/zip',
+      bytes: historicalBytes,
+      sizeBytes: historicalBytes.byteLength,
+      status: 'ready',
+      uploadedAt: nowSec - 1000,
+    });
+    await seedSubmission({
+      answers: buildWholeAnswers('历史大附件企业'),
+      submittedAt: nowSec - 100,
+      fileIds: [historical.fileId],
+    });
+
+    const downloadRes = await app.fetch(
+      new Request(`https://form.sensor-cloud.org/admin/api/v1/files/${historical.fileId}`, {
+        headers: { 'Cf-Access-Jwt-Assertion': adminJwt },
+      }),
+      harness.env,
+    );
+    expect(downloadRes.status).toBe(200);
+    expect(downloadRes.headers.get('Content-Disposition') ?? '').toContain('attachment;');
+    const downloaded = new Uint8Array(await downloadRes.arrayBuffer());
+    expect(downloaded.byteLength).toBe(12_000_000);
+  });
 });

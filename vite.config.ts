@@ -11,6 +11,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('exceljs')) return 'vendor-exceljs';
+          if (id.includes('pdf-lib') || id.includes('@pdf-lib/fontkit')) return 'vendor-pdf';
           if (id.includes('fflate')) return 'vendor-fflate';
           if (id.includes('qrcode')) return 'vendor-qrcode';
           if (id.includes('antd') || id.includes('@ant-design')) {

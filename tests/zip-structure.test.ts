@@ -241,8 +241,8 @@ function buildEncryptedEntriesZip(): Uint8Array {
 }
 
 describe('Batch 1-B: Isomorphic Bounded-Memory Real ZIP Container Validator (shared/zip-structure.ts)', () => {
-  it('exports exact 50,000,000 decimal byte single-file limit', () => {
-    expect(ZIP_MAX_SINGLE_FILE_BYTES).toBe(50_000_000);
+  it('exports exact 10,000,000 decimal byte single-file upload limit', () => {
+    expect(ZIP_MAX_SINGLE_FILE_BYTES).toBe(10_000_000);
   });
 
   describe('hasValidZipExtension()', () => {
@@ -376,8 +376,8 @@ describe('Batch 1-B: Isomorphic Bounded-Memory Real ZIP Container Validator (sha
     });
   });
 
-  describe('Exact 50,000,000-Byte Boundary & Bounded Memory Verification', () => {
-    it('accepts an exact 50,000,000-byte valid ZIP in both StreamingZipValidator and validateZipBlob without full-file buffering, and rejects 50,000,001 bytes', async () => {
+  describe('Exact 10,000,000-Byte Boundary & Bounded Memory Verification', () => {
+    it('accepts an exact 10,000,000-byte valid ZIP in both StreamingZipValidator and validateZipBlob without full-file buffering, and rejects 10,000,001 bytes', async () => {
       const entryName = 'payload.bin';
       const exactPayloadLen = ZIP_MAX_SINGLE_FILE_BYTES - 136;
 
@@ -417,30 +417,30 @@ describe('Batch 1-B: Isomorphic Bounded-Memory Real ZIP Container Validator (sha
       expect(streamRes).toEqual({ valid: true, entryCount: 1 });
       expect(streamElapsedMs).toBeLessThan(2000);
 
-      const exact50MBBlob = new Blob(zipSegments);
-      expect(exact50MBBlob.size).toBe(50_000_000);
+      const exact10MBBlob = new Blob(zipSegments);
+      expect(exact10MBBlob.size).toBe(10_000_000);
 
       const rootArrayBufferSpy = vi
-        .spyOn(exact50MBBlob, 'arrayBuffer')
-        .mockRejectedValue(new Error('FORBIDDEN: root blob.arrayBuffer() called on 50MB Blob!'));
+        .spyOn(exact10MBBlob, 'arrayBuffer')
+        .mockRejectedValue(new Error('FORBIDDEN: root blob.arrayBuffer() called on 10MB Blob!'));
 
       const t1 = performance.now();
-      const blobRes = await validateZipBlob(exact50MBBlob, '整机证明材料_50MB.zip');
+      const blobRes = await validateZipBlob(exact10MBBlob, '整机证明材料_10MB.zip');
       const blobElapsedMs = performance.now() - t1;
 
       expect(blobRes).toEqual({ valid: true, entryCount: 1 });
       expect(rootArrayBufferSpy).not.toHaveBeenCalled();
       expect(blobElapsedMs).toBeLessThan(2000);
 
-      // 50,000,001 bytes MUST be rejected with FILE_TOO_LARGE
-      const over50MBBlob = new Blob([exact50MBBlob, new Uint8Array([0x00])]);
-      expect(over50MBBlob.size).toBe(50_000_001);
+      // 10,000,001 bytes MUST be rejected with FILE_TOO_LARGE
+      const over10MBBlob = new Blob([exact10MBBlob, new Uint8Array([0x00])]);
+      expect(over10MBBlob.size).toBe(10_000_001);
 
-      const overBlobRes = await validateZipBlob(over50MBBlob, '超限材料.zip');
+      const overBlobRes = await validateZipBlob(over10MBBlob, '超限材料.zip');
       expect(overBlobRes.valid).toBe(false);
       expect(overBlobRes.code).toBe('FILE_TOO_LARGE');
 
-      const overStream = new StreamingZipValidator(50_000_001);
+      const overStream = new StreamingZipValidator(10_000_001);
       const overStreamRes = await overStream.finalize();
       expect(overStreamRes.valid).toBe(false);
       expect(overStreamRes.code).toBe('FILE_TOO_LARGE');

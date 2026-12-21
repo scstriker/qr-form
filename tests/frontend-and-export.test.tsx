@@ -235,6 +235,12 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     await act(async () => {
       fireEvent.click(screen.getByLabelText('整机企业'));
     });
+    expect(
+      screen.getByRole('link', { name: '下载整机产品征集表' }).getAttribute('download'),
+    ).toBe('整机产品征集表.pdf');
+    expect(
+      screen.getByRole('link', { name: '下载配套零部件征集表' }).getAttribute('download'),
+    ).toBe('配套零部件征集表.pdf');
     const enterpriseInput = document.getElementById('field-enterprise') as HTMLInputElement;
     const contactInput = document.getElementById('field-contactName') as HTMLInputElement;
     const phoneInput = document.getElementById('field-phone') as HTMLInputElement;
@@ -314,6 +320,8 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
       expect(screen.getByText('提交成功')).toBeTruthy();
       expect(screen.getByText('F261217-WHOLE0001')).toBeTruthy();
       expect(screen.getByRole('button', { name: '重新填报' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: '下载回执及完整表单（PDF）' })).toBeTruthy();
+      expect(screen.getByText('请填报人务必下载！')).toBeTruthy();
     });
     expect(screen.queryByRole('navigation', { name: '填报流程步骤' })).toBeNull();
 

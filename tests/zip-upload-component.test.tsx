@@ -291,6 +291,17 @@ describe('Batch 2-C: ZipFileUpload, ReceiptView & purgeLegacyFillCaches', () => 
       expect(screen.getByRole('alert').textContent).toMatch(/^错误：/);
     });
     expect(sendSpy).toHaveBeenCalledTimes(0);
+
+    // 2d. 10,000,001-byte file is rejected by the fill-page precheck, 0 XHR
+    const oversize = new File([new Uint8Array(10_000_001)], 'oversize.zip', {
+      type: 'application/zip',
+    });
+    fireEvent.change(input, { target: { files: [oversize] } });
+    await waitFor(() => {
+      expect(screen.getByTestId('observed-status').textContent).toBe('error');
+    });
+    expect(screen.getByRole('alert').textContent).toContain('不能超过 10 MB');
+    expect(sendSpy).toHaveBeenCalledTimes(0);
   });
 
   it('Test 3: streams valid ZIP via XHR.send(file), gates done on HTTP 201 (100% progress stays verifying without fileId), aborts & isolates late callbacks on generationKey bump or replace, and clears to null on 移除', async () => {
@@ -451,11 +462,11 @@ describe('Batch 2-C: ZipFileUpload, ReceiptView & purgeLegacyFillCaches', () => 
     expect(screen.getByRole('heading', { name: '提交成功' })).toBeTruthy();
     expect(screen.getByText('F261217-8K4M2P9Q7V')).toBeTruthy();
 
-    // No exclamation marks, snapshot banners, or bloated descriptions
-    expect(container.textContent).not.toContain('!');
-    expect(container.textContent).not.toContain('！');
+    expect(screen.getByRole('button', { name: '下载回执及完整表单（PDF）' })).toBeTruthy();
+    expect(screen.getByText('请填报人务必下载！')).toBeTruthy();
     expect(container.textContent).not.toContain('快照');
     expect(container.textContent).not.toContain('清空本机缓存');
+    expect(container.textContent).not.toContain('凭回执号查询');
 
     const copyBtn = screen.getByRole('button', { name: '复制回执号' });
     fireEvent.click(copyBtn);

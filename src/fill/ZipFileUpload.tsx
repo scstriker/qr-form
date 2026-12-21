@@ -195,7 +195,7 @@ function resolveHttpErrorMessage(status: number, body: ParsedUploadJson | null):
     case 411:
       return '错误：缺少有效的文件长度头（Content-Length），请更换浏览器后重试';
     case 413:
-      return '错误：单个 ZIP 压缩包超过 50 MB 上限，请精简后重新上传';
+      return '错误：单个 ZIP 压缩包超过 10 MB 上限，请精简后重新上传';
     case 415:
       return '错误：服务端压缩包结构校验未通过，请确认上传的是标准非空 .zip 文件';
     case 429:
@@ -337,7 +337,7 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
           sizeBytes,
           progress: 0,
           status: 'error',
-          errorMessage: '错误：单个 ZIP 压缩包不能超过 50 MB，请精简或压缩后重新上传',
+          errorMessage: '错误：单个 ZIP 压缩包不能超过 10 MB，请精简后重新上传',
         });
         return;
       }
@@ -645,7 +645,7 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
           </div>
           {quotaCanUpload ? (
             <div className="itei-zip-upload__hint">
-              选填，限 1 个 .zip 文件，最大 50 MB
+              选填，限 1 个 .zip 文件，最大 10 MB
             </div>
           ) : (
             <div className="itei-zip-upload__hint" role="status">

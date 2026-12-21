@@ -69,7 +69,7 @@ function writeU32LE(buf: Uint8Array, offset: number, value: number): void {
 
 /**
  * 构造总字节数精确等于 `exactTotalBytes` 的真实合法单条目 Store (method=0) `.zip` 有界分块流：
- * - 全程仅复用单个 64 KiB 模式块计算真实 IEEE 802.3 CRC-32 并按需吐出分块，不在测试侧预分配 50 MB 连续缓冲；
+ * - 全程仅复用单个 64 KiB 模式块计算真实 IEEE 802.3 CRC-32 并按需吐出分块，不在测试侧预分配 10 MB 连续缓冲；
  * - LFH (30+N) + Payload + CDH (46+N) + EOCD (22) === exactTotalBytes，中央目录位于末尾 < 100 B 处（512 KiB 尾环缓冲窗口内）。
  */
 function createExactSizeAuthenticZipStream(
@@ -252,7 +252,7 @@ function buildRealisticWholeWith15SubformsAnswers(): WholeSubmissionAnswers {
     ].join('\n'),
     evidence: [
       `证明材料说明（配套项 #${itemIndex}）：`,
-      '1. 国家药品监督管理局（NMPA）医疗器械公开备案检索链接及国际竞品技术白皮书参数页截图（已打包入随附 50MB 标准证明材料 ZIP 压缩包）；',
+      '1. 国家药品监督管理局（NMPA）医疗器械公开备案检索链接及国际竞品技术白皮书参数页截图（已打包入随附 10MB 标准证明材料 ZIP 压缩包）；',
       '2. 国家级医疗器械质量监督检验中心出具的委托摸底检测报告编号、第三方计量校准证书及发明专利授权公告号清单。',
     ].join('\n'),
   });
@@ -278,7 +278,7 @@ function buildRealisticWholeWith15SubformsAnswers(): WholeSubmissionAnswers {
   };
 }
 
-describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multiline Payload & Legacy Data Isolation', () => {
+describe('Batch 3-E: 10MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multiline Payload & Legacy Data Isolation', () => {
   let activeHarnesses: TestHarnessContext[] = [];
 
   afterEach(() => {
@@ -289,7 +289,7 @@ describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multi
     vi.restoreAllMocks();
   });
 
-  it('1. streams an exact 50,000,000-byte authentic .zip via POST /api/v1/files (201, 1 R2 put, 0 R2 get) and blocks 50,000,001 bytes with 413 (0 R2 put)', async () => {
+  it('1. streams an exact 10,000,000-byte authentic .zip via POST /api/v1/files (201, 1 R2 put, 0 R2 get) and blocks 10,000,001 bytes with 413 (0 R2 put)', async () => {
     clearJwksCache();
     const harness = await createTestHarness();
     activeHarnesses.push(harness);
@@ -301,9 +301,9 @@ describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multi
     const getSpy = vi.spyOn(harness.r2, 'get');
     const deleteSpy = vi.spyOn(harness.r2, 'delete');
 
-    expect(MAX_ZIP_UPLOAD_BYTES).toBe(50_000_000);
+    expect(MAX_ZIP_UPLOAD_BYTES).toBe(10_000_000);
 
-    const zip50Mb = createExactSizeAuthenticZipStream(50_000_000, 65_536);
+    const zip10Mb = createExactSizeAuthenticZipStream(10_000_000, 65_536);
 
     const heapBeforeBytes = process.memoryUsage().heapUsed;
     const t0 = performance.now();
@@ -313,12 +313,12 @@ describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multi
         method: 'POST',
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Length': '50000000',
+          'Content-Length': '10000000',
           'X-Form-Slug': slug,
           'X-Field-Id': EVIDENCE_ZIP_FIELD_ID,
-          'X-File-Name': encodeURIComponent('整机全套型式检验与注册证明材料_50MB满额.zip'),
+          'X-File-Name': encodeURIComponent('整机全套型式检验与注册证明材料_10MB满额.zip'),
         },
-        body: zip50Mb.stream,
+        body: zip10Mb.stream,
         // @ts-expect-error Node fetch duplex streaming requirement for ReadableStream request bodies
         duplex: 'half',
       }),
@@ -330,7 +330,7 @@ describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multi
 
     expect(uploadRes.status).toBe(201);
     const uploadedRef = (await uploadRes.json()) as UploadedFileRef;
-    expect(uploadedRef.sizeBytes).toBe(50_000_000);
+    expect(uploadedRef.sizeBytes).toBe(10_000_000);
     expect(uploadedRef.mimeType).toBe('application/zip');
     expect(uploadedRef.fieldId).toBe(EVIDENCE_ZIP_FIELD_ID);
 
@@ -339,7 +339,7 @@ describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multi
     expect(getSpy).toHaveBeenCalledTimes(0);
     expect(deleteSpy).toHaveBeenCalledTimes(0);
 
-    // Verify D1 files metadata row is finalized to status='ready' and size_bytes=50,000,000
+    // Verify D1 files metadata row is finalized to status='ready' and size_bytes=10,000,000
     const dbFileRow = await harness.d1
       .prepare(
         `SELECT file_id, size_bytes, status, expires_at, mime_type
@@ -357,31 +357,31 @@ describe('Batch 3-E: 50MB Streaming Upload Benchmark, 64KiB/256KiB Chinese Multi
 
     expect(dbFileRow).toEqual({
       file_id: uploadedRef.fileId,
-      size_bytes: 50_000_000,
+      size_bytes: 10_000_000,
       status: 'ready',
       expires_at: null,
       mime_type: 'application/zip',
     });
 
     console.info(
-      `[Benchmark 1] 50,000,000B ZIP upload -> HTTP ${uploadRes.status}, elapsed=${elapsedMs.toFixed(1)}ms, R2 put=${putSpy.mock.calls.length}, R2 get=${getSpy.mock.calls.length}, heapDeltaMiB=${((heapAfterBytes - heapBeforeBytes) / (1024 * 1024)).toFixed(2)}`,
+      `[Benchmark 1] 10,000,000B ZIP upload -> HTTP ${uploadRes.status}, elapsed=${elapsedMs.toFixed(1)}ms, R2 put=${putSpy.mock.calls.length}, R2 get=${getSpy.mock.calls.length}, heapDeltaMiB=${((heapAfterBytes - heapBeforeBytes) / (1024 * 1024)).toFixed(2)}`,
     );
 
-    // Now test 50,000,001 bytes -> rejected immediately with 413 FILE_TOO_LARGE and 0 R2 puts
+    // Now test 10,000,001 bytes -> rejected immediately with 413 FILE_TOO_LARGE and 0 R2 puts
     putSpy.mockClear();
     getSpy.mockClear();
     deleteSpy.mockClear();
 
-    const zipOverLimit = createExactSizeAuthenticZipStream(50_000_001, 65_536);
+    const zipOverLimit = createExactSizeAuthenticZipStream(10_000_001, 65_536);
     const overRes = await app.fetch(
       new Request('https://form.sensor-cloud.org/api/v1/files', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Length': '50000001',
+          'Content-Length': '10000001',
           'X-Form-Slug': slug,
           'X-Field-Id': EVIDENCE_ZIP_FIELD_ID,
-          'X-File-Name': encodeURIComponent('超限压缩包_50000001B.zip'),
+          'X-File-Name': encodeURIComponent('超限压缩包_10000001B.zip'),
         },
         body: zipOverLimit.stream,
         // @ts-expect-error Node fetch duplex streaming requirement

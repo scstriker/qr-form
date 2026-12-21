@@ -1064,7 +1064,7 @@ body {
   background-color: var(--surface);
 }
 
-/* 6. Single-File 50 MB ZIP Upload Area */
+/* 6. Single-File 10 MB ZIP Upload Area */
 .itei-zip-upload {
   width: 100%;
   max-width: 100%;
@@ -1347,6 +1347,38 @@ table.itei-review-table {
   color: var(--ink);
   user-select: all;
   word-break: break-all;
+}
+
+.itei-template-downloads {
+  margin: 0 0 var(--space-4);
+}
+
+.itei-template-downloads__hint {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.itei-template-downloads__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.itei-receipt-download-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.itei-must-download {
+  color: var(--brand-red);
+  font-weight: var(--font-bold);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
 }
 
 /* 8. GOV.UK Frontend v6.0 (#6646) Borderless High-Contrast Tags */

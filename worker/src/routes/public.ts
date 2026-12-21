@@ -182,7 +182,7 @@ function precheckZipUploadHeaders(params: {
       ok: false,
       status: 413,
       code: 'FILE_TOO_LARGE',
-      error: '错误：压缩包超过 50 MB 上限，请精简或分卷压缩后重试',
+      error: '错误：压缩包超过 10 MB 上限，请精简后重试',
     };
   }
 

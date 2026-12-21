@@ -10,6 +10,7 @@ import type {
   PublicFormStatusResponse,
   ScriptMap,
   ScriptRange,
+  MedicalSubmissionAnswers,
   SubmitPayload,
   SubmitReceiptResponse,
   TechnicalFieldKey,
@@ -19,6 +20,7 @@ import {
   EVIDENCE_ZIP_FIELD_ID,
   FILL_GUIDE_EXAMPLES,
   FORM_TEMPLATE,
+  isMedicalSubmissionAnswers,
   HOSPITAL_DEMAND_FIELD_DEFS,
   HOSPITAL_EQUIPMENT_ORIGIN_OPTIONS,
   HOSPITAL_TRIAL_WILLINGNESS_OPTIONS,
@@ -46,7 +48,8 @@ import {
 import { AppShell } from '../components/AppShell';
 import { scriptText } from '../components/ScriptText';
 import { ScriptField } from './ScriptField';
-import { ReceiptView } from './ReceiptView';
+import { ReceiptView, type ReceiptDownloadPayload } from './ReceiptView';
+import { TemplateDownloadBar } from './TemplateDownloadBar';
 import {
   ZipFileUpload,
   purgeLegacyFillCaches,
@@ -85,6 +88,7 @@ export interface SubmittedReceiptMeta {
   submittedAt?: number;
   unitLabel?: string;
   respondentTypeLabel?: string;
+  downloadPayload?: ReceiptDownloadPayload | null;
 }
 
 const STEP1_ERROR_KEYS: ReadonlySet<string> = new Set([
@@ -1374,6 +1378,40 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
 
       if (res.status === 200 || res.status === 201) {
         const data = (await res.json()) as SubmitReceiptResponse;
+        let downloadPayload: ReceiptDownloadPayload | null = null;
+        try {
+          const sent = JSON.parse(serializedBody) as {
+            answers?: unknown;
+            files?: Array<{ fileId?: string; fieldId?: string }>;
+          };
+          if (isMedicalSubmissionAnswers(sent.answers)) {
+            const answers = sent.answers as MedicalSubmissionAnswers;
+            const sentFileId =
+              Array.isArray(sent.files) && typeof sent.files[0]?.fileId === 'string'
+                ? sent.files[0].fileId
+                : '';
+            const attachment =
+              zipItem &&
+              zipItem.status === 'done' &&
+              zipItem.fileId &&
+              sentFileId &&
+              zipItem.fileId === sentFileId
+                ? {
+                    originalName: zipItem.originalName,
+                    sizeBytes: zipItem.sizeBytes,
+                  }
+                : null;
+            downloadPayload = {
+              receipt: data.receipt,
+              seq: data.seq,
+              submittedAt: data.submittedAt,
+              answers,
+              attachment,
+            };
+          }
+        } catch {
+          downloadPayload = null;
+        }
         resetAllFormInputs();
         setReceiptMeta({
           receipt: data.receipt,
@@ -1381,6 +1419,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           submittedAt: data.submittedAt,
           unitLabel: capturedUnitLabel,
           respondentTypeLabel: capturedRespondentTypeLabel,
+          downloadPayload,
         });
         if (
           typeof window !== 'undefined' &&
@@ -1467,6 +1506,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     resetAllFormInputs,
     resolvedSlug,
     rotateIdempotencyKey,
+    zipItem,
   ]);
 
   const handleStepBarClick = useCallback(
@@ -2506,6 +2546,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           submittedAt={receiptMeta.submittedAt}
           unitLabel={receiptMeta.unitLabel}
           respondentTypeLabel={receiptMeta.respondentTypeLabel}
+          downloadPayload={receiptMeta.downloadPayload}
           onReset={handleReceiptReset}
         />
       ) : step === 1 ? (
@@ -2553,6 +2594,10 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                 </p>
               ) : null}
             </div>
+
+            {enterpriseType !== '' ? (
+              <TemplateDownloadBar side={enterpriseType} />
+            ) : null}
 
             {enterpriseType === '' ? null : enterpriseType === 'hospital' ? (
               <>
@@ -2860,6 +2905,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                       临床高端医疗装备需求调研
                     </h2>
                   </div>
+                  <TemplateDownloadBar side="hospital" />
 
                   <div className="itei-subforms">
                     {demands.map((item, idx) => {
@@ -2959,6 +3005,9 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                         : '整机产品信息'}
                     </h2>
                   </div>
+                  <TemplateDownloadBar
+                    side={enterpriseType === 'part' ? 'part' : 'whole'}
+                  />
 
                   <div
                     data-guide-target="productName"

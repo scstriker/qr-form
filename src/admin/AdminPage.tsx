@@ -920,7 +920,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
             color: 'var(--ink-muted)',
           }}
         >
-          单份上限 50 MB（.zip），超 24 小时未提交的临时文件可清理
+          新上传单份上限 10 MB（.zip），项目总配额 5 GB；历史已绑定大附件仍可下载。超 24 小时未提交的临时文件可清理
         </div>
       </div>
 

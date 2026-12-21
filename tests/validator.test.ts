@@ -96,7 +96,7 @@ function makeValidPartPayload() {
 describe('Batch 1-A: 高端医疗装备产品征集 — 模板字典与类型守卫契约 (shared/template.ts)', () => {
   it('导出精确常量、两套所属环节顺序、7 项原表逐字表头及 evidenceZip 唯一附件定义', () => {
     expect(MEDICAL_TEMPLATE_VERSION).toBe('medical-equip-v1');
-    expect(MAX_ZIP_UPLOAD_BYTES).toBe(50_000_000);
+    expect(MAX_ZIP_UPLOAD_BYTES).toBe(10_000_000);
     expect(PROJECT_QUOTA_LIMIT_BYTES).toBe(5_000_000_000);
     expect(MAX_SUBMIT_PAYLOAD_BYTES).toBe(262_144);
     expect(MAX_SUBFORMS_COUNT).toBe(30);
@@ -157,7 +157,7 @@ describe('Batch 1-A: 高端医疗装备产品征集 — 模板字典与类型守
       label: '证明材料压缩包',
       accept: ['zip'],
       maxCount: 1,
-      maxSizeMB: 50,
+      maxSizeMB: 10,
       excelColumn: '证明材料压缩包',
     });
   });

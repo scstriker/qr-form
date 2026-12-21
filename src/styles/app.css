@@ -555,6 +555,56 @@ body {
   border-color: var(--brand-navy);
 }
 
+.itei-script-editor .tiptap {
+  width: 100%;
+  min-height: calc(var(--script-lines, 4) * var(--leading-base) + 22px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-base) / var(--leading-base) var(--font-sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+}
+.itei-script-editor[data-lines="1"] .tiptap { min-height: var(--control-height); padding-block: 9px; }
+.itei-script-editor[data-lines="2"] { --script-lines: 2; }
+.itei-script-editor[data-lines="3"] { --script-lines: 3; }
+.itei-script-editor .tiptap p { margin: 0; }
+.itei-script-editor .tiptap.is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--ink-placeholder);
+  pointer-events: none;
+}
+.itei-script-editor .tiptap:focus { outline: 2px solid var(--brand-navy); outline-offset: 1px; }
+.itei-field--error .tiptap { border-color: var(--brand-red); }
+.itei-script-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: -4px;
+}
+.itei-script-tools button {
+  background: transparent;
+  border: none;
+  color: var(--brand-navy);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  min-height: var(--control-height-sm);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.itei-script-tools button:disabled { color: var(--ink-muted); cursor: default; }
+.itei-script-tools button:hover:not(:disabled) { text-decoration: underline; }
+.itei-script-tools button[aria-pressed="true"] { background: var(--brand-navy); color: var(--surface); }
+@media (pointer: coarse) {
+  .itei-script-tools button { min-height: 44px; }
+}
+
 /* Scannable 44px Radio Options (5-item 所属环节 & Large Hit-Target Radios) */
 .itei-radio-stack {
   display: grid;

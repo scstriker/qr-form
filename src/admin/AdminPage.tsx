@@ -1,3 +1,4 @@
+import { scriptText } from '../components/ScriptText';
 import { adminApiBase, ACCESS_API, SESSION_API } from './api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Popconfirm, Popover, Radio, Space, Table } from 'antd';
@@ -774,7 +775,10 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
                 style={{ fontWeight: 'var(--font-bold)' }}
                 title={info.primary === '—' ? undefined : info.primary}
               >
-                {info.primary}
+                {scriptText(info.primary, isMedicalSubmissionAnswers(row.answers)
+                  ? row.answers.scripts?.[row.answers.enterpriseType === 'hospital'
+                    ? 'demands.0.equipmentName' : 'productName']
+                  : undefined)}
               </div>
               {info.secondary ? (
                 <div className="itei-table-cell-sub tabular-nums">

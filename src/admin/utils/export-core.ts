@@ -1,3 +1,6 @@
+import type { ScriptMap, ScriptRange } from '../../../shared/schema-types';
+import { textRuns } from '../../../shared/scripts';
+import type { RichText } from 'exceljs';
 import { adminApiBase } from '../api';
 import type {
   AdminSubmissionRow,
@@ -145,6 +148,7 @@ export interface SummaryCellDescriptor {
   column: string;
   kind: 'number' | 'string';
   value: ExcelCellValue;
+  richText?: RichText[];
   wrapText?: boolean;
 }
 
@@ -165,6 +169,7 @@ export interface MedicalAttachmentIndexRow {
   receipt: string;
   enterpriseName: string;
   productName: string;
+  productRichText?: RichText[];
   fileId: string;
   fileName: string;
   mimeType: string;
@@ -528,8 +533,23 @@ function extractSupportingMachineRaw(answers: Record<string, unknown>): string {
   return pickRecordString(answers, ['supportingMachine', 'targetMachine', 'hostMachine']);
 }
 
+// Keep the existing sanitized string for searches, legacy callers and formula protection.
+function excelRuns(raw: string, ranges?: ScriptRange[]): RichText[] | undefined {
+  if (!ranges?.length) return undefined;
+  const safe = sanitizeExcelText(raw);
+  const prefixed = safe === "'" + raw;
+  if (!prefixed && safe !== raw) return undefined;
+  const runs: RichText[] = prefixed ? [{ text: "'" }] : [];
+  for (const { text, script } of textRuns(raw, ranges)) {
+    runs.push(script ? { text, font: { vertAlign: script === 'sup' ? 'superscript' : 'subscript' } } : { text });
+  }
+  return runs;
+}
+
 function buildTechCellDescriptors(
   techObj: Record<string, unknown> | null,
+  prefix: string,
+  scripts?: ScriptMap,
 ): SummaryCellDescriptor[] {
   return MEDICAL_TECH_KEYS.map((techKey, idx) => {
     const column = MEDICAL_TECH_COLUMNS[idx]!;
@@ -539,6 +559,7 @@ function buildTechCellDescriptors(
       column,
       kind: 'string',
       value: sanitizeExcelText(rawVal),
+      richText: excelRuns(rawVal, scripts?.[prefix + '.' + techKey]),
       wrapText: true,
     };
   });
@@ -612,7 +633,9 @@ export function buildMedicalWorkbookModel(
     const enterpriseName = sanitizeExcelText(extractEnterpriseNameRaw(answers));
     const contactName = sanitizeExcelText(extractContactNameRaw(answers));
     const phone = sanitizeExcelText(extractPhoneRaw(answers));
+    const scripts = answers.scripts as ScriptMap | undefined;
     const productName = sanitizeExcelText(extractProductNameRaw(answers));
+    const productRichText = excelRuns(extractProductNameRaw(answers), scripts?.productName);
 
     if (side === 'hospital') {
       const hospitalName = sanitizeExcelText(
@@ -625,7 +648,7 @@ export function buildMedicalWorkbookModel(
       const title = sanitizeExcelText(pickRecordString(answers, ['title']));
       const rawDemands = Array.isArray(answers.demands) ? answers.demands : [];
 
-      for (const rawDemand of rawDemands) {
+      for (const [index, rawDemand] of rawDemands.entries()) {
         if (!isPlainRecord(rawDemand)) continue;
         hospitalRowIndex += 1;
         const equipmentName = sanitizeExcelText(
@@ -637,6 +660,7 @@ export function buildMedicalWorkbookModel(
             column: HOSPITAL_DEMAND_COLUMNS[dIdx]!,
             kind: 'string',
             value: sanitizeExcelText(pickRecordString(rawDemand, [dKey])),
+            richText: excelRuns(pickRecordString(rawDemand, [dKey]), scripts?.['demands.' + index + '.' + dKey]),
             wrapText:
               dKey !== 'currentOrigin' && dKey !== 'willingToTrial',
           }),
@@ -700,6 +724,7 @@ export function buildMedicalWorkbookModel(
       const buildWholeLine = (
         linkCategoryText: string,
         techSource: Record<string, unknown> | null,
+        prefix: string,
       ): MedicalSummarySheetRow => {
         const baseCells: SummaryCellDescriptor[] = [
           { key: 'seq', column: '提交编号', kind: 'number', value: seq },
@@ -724,6 +749,7 @@ export function buildMedicalWorkbookModel(
             column: '产品名称',
             kind: 'string',
             value: productName,
+            richText: productRichText,
             wrapText: true,
           },
           { key: 'productType', column: '产品类型', kind: 'string', value: productType },
@@ -733,7 +759,7 @@ export function buildMedicalWorkbookModel(
             kind: 'string',
             value: sanitizeExcelText(linkCategoryText),
           },
-          ...buildTechCellDescriptors(techSource),
+          ...buildTechCellDescriptors(techSource, prefix, scripts),
         ];
 
         return {
@@ -750,14 +776,14 @@ export function buildMedicalWorkbookModel(
       };
 
       // 1. 先写 1 行整机自身（所属环节 = '整机'）
-      summaryRows.push(buildWholeLine('整机', wholeTechRecord));
+      summaryRows.push(buildWholeLine('整机', wholeTechRecord, 'whole'));
 
       // 2. 再按 answers.subforms 数组添加顺序为每个配套部件各写 1 行（逐行重复公共信息，不合并单元格）
       if (Array.isArray(answers.subforms)) {
-        for (const rawSub of answers.subforms) {
+        for (const [index, rawSub] of answers.subforms.entries()) {
           if (!isPlainRecord(rawSub)) continue;
           const subCategory = extractCategoryRaw(rawSub);
-          summaryRows.push(buildWholeLine(subCategory, rawSub));
+          summaryRows.push(buildWholeLine(subCategory, rawSub, 'subforms.' + index));
         }
       }
     } else {
@@ -789,6 +815,7 @@ export function buildMedicalWorkbookModel(
           column: '产品名称',
           kind: 'string',
           value: productName,
+          richText: productRichText,
           wrapText: true,
         },
         { key: 'category', column: '所属环节', kind: 'string', value: category },
@@ -797,9 +824,10 @@ export function buildMedicalWorkbookModel(
           column: '配套整机',
           kind: 'string',
           value: supportingMachine,
+          richText: excelRuns(extractSupportingMachineRaw(answers), scripts?.supportingMachine),
           wrapText: true,
         },
-        ...buildTechCellDescriptors(partTechRecord),
+        ...buildTechCellDescriptors(partTechRecord, 'part', scripts),
       ];
 
       summaryRows.push({
@@ -831,6 +859,7 @@ export function buildMedicalWorkbookModel(
         receipt,
         enterpriseName,
         productName,
+        productRichText,
         fileId: file.fileId,
         fileName,
         mimeType,

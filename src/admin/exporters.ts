@@ -348,10 +348,9 @@ export async function generateMedicalSideXlsxBytes(
         excelCell.alignment = { vertical: 'top', horizontal: 'right' };
       } else {
         excelCell.numFmt = '@';
-        excelCell.value =
-          descriptor.value === null || descriptor.value === undefined
-            ? ''
-            : String(descriptor.value);
+        excelCell.value = descriptor.richText
+          ? { richText: descriptor.richText }
+          : String(descriptor.value ?? '');
         excelCell.alignment = {
           vertical: 'top',
           horizontal: 'left',
@@ -411,7 +410,7 @@ export async function generateMedicalSideXlsxBytes(
     // 4. 产品名称 ('@')
     const c4 = excelRow.getCell(4);
     c4.numFmt = '@';
-    c4.value = attRow.productName;
+    c4.value = attRow.productRichText ? { richText: attRow.productRichText } : attRow.productName;
 
     // 5. 文件名（点击下载） (clickable hyperlink, '@')
     const c5 = excelRow.getCell(5);

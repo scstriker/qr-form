@@ -203,7 +203,12 @@ export type Step1RegistrationData =
   | EnterpriseStep1RegistrationData
   | HospitalStep1RegistrationData;
 
+/** Half-open UTF-16 offsets in the associated plain text, matching DOM selections. */
+export type ScriptRange = [start: number, end: number, script: 'sup' | 'sub'];
+export type ScriptMap = Record<string, ScriptRange[]>;
+
 export type WholeSubmissionAnswers = {
+  scripts?: ScriptMap;
   templateVersion: 'medical-equip-v1';
   enterpriseType: 'whole';
   enterprise: string;
@@ -216,6 +221,7 @@ export type WholeSubmissionAnswers = {
 };
 
 export type PartSubmissionAnswers = {
+  scripts?: ScriptMap;
   templateVersion: 'medical-equip-v1';
   enterpriseType: 'part';
   enterprise: string;
@@ -228,6 +234,7 @@ export type PartSubmissionAnswers = {
 };
 
 export type HospitalSubmissionAnswers = {
+  scripts?: ScriptMap;
   templateVersion: 'medical-equip-v1';
   enterpriseType: 'hospital';
   hospitalName: string;

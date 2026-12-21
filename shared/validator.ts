@@ -1,3 +1,4 @@
+import { normalizeScripts } from './scripts';
 import { z } from 'zod';
 import type {
   EnterpriseType,
@@ -74,6 +75,7 @@ const FILE_ITEM_ALLOWED_KEYS: ReadonlySet<string> = new Set(['fileId', 'fieldId'
 
 const WHOLE_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'templateVersion',
+  'scripts',
   'enterpriseType',
   'enterprise',
   'contactName',
@@ -86,6 +88,7 @@ const WHOLE_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
 
 const PART_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'templateVersion',
+  'scripts',
   'enterpriseType',
   'enterprise',
   'contactName',
@@ -98,6 +101,7 @@ const PART_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
 
 const HOSPITAL_ANSWERS_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'templateVersion',
+  'scripts',
   'enterpriseType',
   'hospitalName',
   'department',
@@ -1383,6 +1387,14 @@ export function validateSubmissionPayload(
 
   const normalizedAnswers =
     normalizedWholeAnswers ?? normalizedPartAnswers ?? normalizedHospitalAnswers;
+  if (normalizedAnswers && Object.prototype.hasOwnProperty.call(rawAnswers, 'scripts')) {
+    const scripts = normalizeScripts(rawAnswers, normalizedAnswers);
+    if (scripts === null) {
+      recordError(fieldErrors, '_form', '错误：上下标格式与填报内容不匹配，请检查后重试');
+    } else if (Object.keys(scripts).length) {
+      normalizedAnswers.scripts = scripts;
+    }
+  }
   const errorKeys = Object.keys(fieldErrors);
   if (errorKeys.length > 0 || !normalizedAnswers) {
     const firstKey = errorKeys[0];

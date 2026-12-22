@@ -89,8 +89,38 @@ interface DrawContext {
   font: PDFFont;
 }
 
+interface FlowCursor {
+  page: PDFPage;
+  y: number;
+  openNextPage: () => { page: PDFPage; y: number };
+}
+
 function rangesOf(scripts: ScriptMap | undefined, path: string): ScriptRange[] | undefined {
   return scripts?.[path];
+}
+
+function shiftRanges(
+  ranges: ScriptRange[] | undefined,
+  offset: number,
+): ScriptRange[] | undefined {
+  if (!ranges?.length || offset <= 0) return ranges;
+  return ranges.map(([start, end, kind]) => [start + offset, end + offset, kind]);
+}
+
+function layoutLabeledLine(
+  line: InfoLine,
+  font: PDFFont,
+  size: number,
+  maxWidth: number,
+): LaidOutLine[] {
+  const prefix = `${line.label}：`;
+  return layoutScriptText(
+    `${prefix}${line.value}`,
+    shiftRanges(line.scripts, prefix.length),
+    font,
+    size,
+    maxWidth,
+  );
 }
 
 function techCells(
@@ -116,7 +146,8 @@ async function createDoc(fontBytes: Uint8Array): Promise<DrawContext> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   // pdf-lib/fontkit CJK subsetting drops glyphs; embed the full distributable font.
-  const font = await doc.embedFont(fontBytes, { subset: false });
+  // Disable GSUB locl so ASCII/digit runs stay on cmap-mapped glyphs present in pdf-lib's /W table.
+  const font = await doc.embedFont(fontBytes, { subset: false, features: { locl: false } });
   doc.setTitle('ITEIForm');
   doc.setProducer('ITEIForm');
   return { doc, font };
@@ -130,11 +161,12 @@ function drawWrapped(
   top: number,
   baseSize: number,
   color = INK,
+  padY = CELL_PAD_Y,
 ): void {
   const advance = lineAdvance(baseSize);
   lines.forEach((line, idx) => {
     let cursor = x;
-    const baseline = top - CELL_PAD_Y - baseSize - idx * advance;
+    const baseline = top - padY - baseSize - idx * advance;
     for (const run of line) {
       page.drawText(run.text, {
         x: cursor,
@@ -146,6 +178,44 @@ function drawWrapped(
       cursor += run.width;
     }
   });
+}
+
+function writeFlowLines(
+  cursor: FlowCursor,
+  font: PDFFont,
+  laid: LaidOutLine[],
+  baseSize: number,
+  padY: number,
+  gapAfter: number,
+  color = INK,
+): void {
+  const lineH = lineAdvance(baseSize);
+  let consumed = 0;
+
+  while (consumed < laid.length) {
+    const available = cursor.y - MARGIN;
+    const fit = Math.floor((available - padY * 2) / lineH);
+    if (fit < 1) {
+      const next = cursor.openNextPage();
+      cursor.page = next.page;
+      cursor.y = next.y;
+      continue;
+    }
+
+    const take = Math.min(fit, laid.length - consumed);
+    const slice = laid.slice(consumed, consumed + take);
+    drawWrapped(cursor.page, font, slice, MARGIN, cursor.y, baseSize, color, padY);
+    cursor.y -= blockHeight(take, baseSize, padY);
+    consumed += take;
+
+    if (consumed < laid.length) {
+      const next = cursor.openNextPage();
+      cursor.page = next.page;
+      cursor.y = next.y;
+    }
+  }
+
+  cursor.y -= gapAfter;
 }
 
 function layoutCell(
@@ -197,10 +267,28 @@ class LandscapeTableWriter {
     this.page = ctx.doc.addPage([this.pageWidth, this.pageHeight]);
     this.y = this.pageHeight - MARGIN;
     this.drawTitleAndInfo();
+    this.ensureHeaderAndFirstLineSpace();
     this.drawHeader();
   }
 
+  private flowCursor(): FlowCursor {
+    return {
+      page: this.page,
+      y: this.y,
+      openNextPage: () => {
+        this.newPage(false);
+        return { page: this.page, y: this.y };
+      },
+    };
+  }
+
+  private syncFromCursor(cursor: FlowCursor): void {
+    this.page = cursor.page;
+    this.y = cursor.y;
+  }
+
   private drawTitleAndInfo(): void {
+    const cursor = this.flowCursor();
     const titleLines = layoutScriptText(
       this.title,
       undefined,
@@ -208,28 +296,40 @@ class LandscapeTableWriter {
       TITLE_SIZE,
       this.usable,
     );
-    drawWrapped(this.page, this.ctx.font, titleLines, MARGIN, this.y, TITLE_SIZE, NAVY);
-    this.y -= blockHeight(titleLines.length, TITLE_SIZE, 2) + 4;
+    writeFlowLines(cursor, this.ctx.font, titleLines, TITLE_SIZE, 2, 4, NAVY);
 
     for (const line of this.infoLines) {
-      const text = `${line.label}：${line.value}`;
-      const laid = layoutScriptText(text, undefined, this.ctx.font, INFO_SIZE, this.usable);
-      if (this.y - blockHeight(laid.length, INFO_SIZE, 1) < MARGIN + 40) {
-        this.newPage(false);
-      }
-      drawWrapped(this.page, this.ctx.font, laid, MARGIN, this.y, INFO_SIZE, INK);
-      this.y -= blockHeight(laid.length, INFO_SIZE, 1);
+      const laid = layoutLabeledLine(line, this.ctx.font, INFO_SIZE, this.usable);
+      writeFlowLines(cursor, this.ctx.font, laid, INFO_SIZE, 1, 0, INK);
     }
+    this.syncFromCursor(cursor);
     if (this.infoLines.length) this.y -= 6;
   }
 
-  private drawHeader(): void {
+  private measureHeader(): {
+    headerRow: TableRowSpec;
+    height: number;
+    layouts: LaidOutLine[][];
+  } {
     const headerRow: TableRowSpec = {
       cells: this.headers.map((text) => ({ text, align: 'center' })),
       minHeight: 36,
     };
     const measured = rowHeight(headerRow, this.widths, this.ctx.font, HEADER_SIZE);
-    this.paintRow(headerRow, measured.layouts, measured.height, true);
+    return { headerRow, height: measured.height, layouts: measured.layouts };
+  }
+
+  private ensureHeaderAndFirstLineSpace(): void {
+    const { height: headerHeight } = this.measureHeader();
+    const minFirstBodySlice = blockHeight(1, BODY_SIZE, CELL_PAD_Y);
+    if (this.y - MARGIN < headerHeight + minFirstBodySlice) {
+      this.newPage(false);
+    }
+  }
+
+  private drawHeader(): void {
+    const { headerRow, layouts, height } = this.measureHeader();
+    this.paintRow(headerRow, layouts, height, true);
   }
 
   private newPage(withHeader: boolean): void {
@@ -251,7 +351,7 @@ class LandscapeTableWriter {
     while (consumed < maxLines) {
       const available = this.y - MARGIN;
       const lineH = lineAdvance(BODY_SIZE);
-      let fit = Math.floor((available - CELL_PAD_Y * 2) / lineH);
+      const fit = Math.floor((available - CELL_PAD_Y * 2) / lineH);
       if (fit < 1) {
         this.newPage(true);
         continue;
@@ -274,13 +374,12 @@ class LandscapeTableWriter {
 
   finish(): void {
     this.y -= 8;
+    const cursor = this.flowCursor();
     for (const note of this.notes) {
       const laid = layoutScriptText(note, undefined, this.ctx.font, INFO_SIZE, this.usable);
-      const h = blockHeight(laid.length, INFO_SIZE, 2);
-      if (this.y - h < MARGIN) this.newPage(false);
-      drawWrapped(this.page, this.ctx.font, laid, MARGIN, this.y, INFO_SIZE, MUTED);
-      this.y -= h + 2;
+      writeFlowLines(cursor, this.ctx.font, laid, INFO_SIZE, 2, 2, MUTED);
     }
+    this.syncFromCursor(cursor);
   }
 
   private paintRow(
@@ -518,55 +617,74 @@ function organizationOf(answers: MedicalSubmissionAnswers): string {
 }
 
 async function drawReceiptHomepage(ctx: DrawContext, input: FilledPdfInput): Promise<void> {
-  const page = ctx.doc.addPage([A4_PORTRAIT.width, A4_PORTRAIT.height]);
   const usable = A4_PORTRAIT.width - MARGIN * 2;
-  let y = A4_PORTRAIT.height - MARGIN - 8;
   const title = '高端医疗装备征集与需求调研提交回执';
+  const contHeader = `${title}（续）`;
+
+  const cursor: FlowCursor = {
+    page: ctx.doc.addPage([A4_PORTRAIT.width, A4_PORTRAIT.height]),
+    y: A4_PORTRAIT.height - MARGIN - 8,
+    openNextPage: () => {
+      const nextPage = ctx.doc.addPage([A4_PORTRAIT.width, A4_PORTRAIT.height]);
+      let nextY = A4_PORTRAIT.height - MARGIN - 8;
+      const contLines = layoutScriptText(contHeader, undefined, ctx.font, 10, usable);
+      drawWrapped(nextPage, ctx.font, contLines, MARGIN, nextY, 10, MUTED, 2);
+      nextY -= blockHeight(contLines.length, 10, 2) + 6;
+      return { page: nextPage, y: nextY };
+    },
+  };
+
   const titleLines = layoutScriptText(title, undefined, ctx.font, 16, usable);
-  drawWrapped(page, ctx.font, titleLines, MARGIN, y, 16, NAVY);
-  y -= blockHeight(titleLines.length, 16, 4) + 10;
+  writeFlowLines(cursor, ctx.font, titleLines, 16, 4, 10, NAVY);
 
   const answers = input.answers;
-  const rows: Array<[string, string]> = [
-    ['回执号', input.receipt],
-    ['提交编号', String(input.seq)],
-    ['提交时间（北京时间）', formatBeijingTimestamp(input.submittedAt)],
-    ['填报主体', respondentLabel(answers.enterpriseType)],
-    ['填报单位', organizationOf(answers)],
+  const rows: InfoLine[] = [
+    { label: '回执号', value: input.receipt },
+    { label: '提交编号', value: String(input.seq) },
+    { label: '提交时间（北京时间）', value: formatBeijingTimestamp(input.submittedAt) },
+    { label: '填报主体', value: respondentLabel(answers.enterpriseType) },
+    { label: '填报单位', value: organizationOf(answers) },
   ];
 
   if (answers.enterpriseType === 'hospital') {
     rows.push(
-      ['临床科室', answers.department],
-      ['专家姓名', answers.expertName],
-      ['职务职称', answers.title],
-      ['联系电话', answers.phone],
+      { label: '临床科室', value: answers.department },
+      { label: '专家姓名', value: answers.expertName },
+      { label: '职务职称', value: answers.title },
+      { label: '联系电话', value: answers.phone },
     );
   } else {
     rows.push(
-      ['填报人', answers.contactName],
-      ['联系电话', answers.phone],
-      ['产品名称', answers.productName],
+      { label: '填报人', value: answers.contactName },
+      { label: '联系电话', value: answers.phone },
+      {
+        label: '产品名称',
+        value: answers.productName,
+        scripts: rangesOf(answers.scripts, 'productName'),
+      },
     );
     if (answers.enterpriseType === 'part') {
-      rows.push(['配套整机', answers.supportingMachine]);
+      rows.push({
+        label: '配套整机',
+        value: answers.supportingMachine,
+        scripts: rangesOf(answers.scripts, 'supportingMachine'),
+      });
     }
   }
 
   if (input.attachment) {
-    rows.push([
-      '证明材料压缩包',
-      `${input.attachment.originalName}（${formatBytes(input.attachment.sizeBytes)}）`,
-    ]);
+    rows.push({
+      label: '证明材料压缩包',
+      value: `${input.attachment.originalName}（${formatBytes(input.attachment.sizeBytes)}）`,
+    });
   }
 
-  for (const [label, value] of rows) {
-    const laid = layoutScriptText(`${label}：${value}`, undefined, ctx.font, 11, usable);
-    drawWrapped(page, ctx.font, laid, MARGIN, y, 11, INK);
-    y -= blockHeight(laid.length, 11, 3) + 4;
+  for (const row of rows) {
+    const laid = layoutLabeledLine(row, ctx.font, 11, usable);
+    writeFlowLines(cursor, ctx.font, laid, 11, 3, 4, INK);
   }
 
-  y -= 12;
+  cursor.y -= 12;
   const hint = layoutScriptText(
     '本页为提交回执。后续页面为按原表结构排出的完整已填表单。请填报人自行留存本文件。',
     undefined,
@@ -574,7 +692,7 @@ async function drawReceiptHomepage(ctx: DrawContext, input: FilledPdfInput): Pro
     10,
     usable,
   );
-  drawWrapped(page, ctx.font, hint, MARGIN, y, 10, MUTED);
+  writeFlowLines(cursor, ctx.font, hint, 10, 3, 0, MUTED);
 }
 
 function filledInfoLines(

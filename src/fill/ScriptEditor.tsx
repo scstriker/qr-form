@@ -10,7 +10,15 @@ import { UndoRedo } from '@tiptap/extensions';
 import { Fragment, Slice, type Node } from '@tiptap/pm/model';
 import type { ScriptRange } from '../../shared/schema-types';
 import { textRuns } from '../../shared/scripts';
-import type { InitialAction, ScriptCommand, ScriptFieldProps } from './ScriptField';
+import {
+  foldSingleLineControls,
+  sanitizeEditorPasteHtml,
+  sanitizeMultilineScripts,
+  sanitizeSingleLineScripts,
+  type InitialAction,
+  type ScriptCommand,
+  type ScriptFieldProps,
+} from './ScriptField';
 
 type Props = ScriptFieldProps & {
   initial?: InitialAction;
@@ -21,7 +29,8 @@ type Props = ScriptFieldProps & {
 const excludes = 'superscript subscript';
 const extensions = [
   Document, Paragraph, Text, HardBreak, UndoRedo,
-  Superscript.extend({ excludes }), Subscript.extend({ excludes }),
+  Superscript.extend({ excludes, inclusive: false }),
+  Subscript.extend({ excludes, inclusive: false }),
 ];
 
 // Each hard break occupies one ProseMirror position, just like a textarea newline.
@@ -55,15 +64,44 @@ function readContent(doc: Node) {
   return { text, ranges };
 }
 
+function restoreOrdinarySpaces(text: string): string {
+  return text.replace(/\u00a0/g, ' ');
+}
+
 function singleLine(slice: Slice): Slice {
   const nodes: Node[] = [];
   slice.content.descendants((node) => {
-    if (node.isText) nodes.push(node);
-    else if (node.type.name === 'hardBreak' || (node.isBlock && nodes.length)) {
+    if (node.isText && node.text) {
+      const folded = foldSingleLineControls(restoreOrdinarySpaces(node.text));
+      if (folded) nodes.push(node.type.schema.text(folded, node.marks));
+    } else if (node.type.name === 'hardBreak' || (node.isBlock && nodes.length)) {
       nodes.push(node.type.schema.text(' '));
     }
   });
   return new Slice(Fragment.fromArray(nodes), 0, 0);
+}
+
+function sanitizeMultilineSlice(slice: Slice): Slice {
+  const rewrite = (node: Node): Node | null => {
+    if (node.isText && node.text) {
+      const next = sanitizeMultilineScripts(restoreOrdinarySpaces(node.text), []).text;
+      if (!next) return null;
+      return next === node.text ? node : node.type.schema.text(next, node.marks);
+    }
+    if (node.content.size === 0) return node;
+    const children: Node[] = [];
+    node.content.forEach((child) => {
+      const rewritten = rewrite(child);
+      if (rewritten) children.push(rewritten);
+    });
+    return node.copy(Fragment.fromArray(children));
+  };
+  const nodes: Node[] = [];
+  slice.content.forEach((node) => {
+    const rewritten = rewrite(node);
+    if (rewritten) nodes.push(rewritten);
+  });
+  return new Slice(Fragment.fromArray(nodes), slice.openStart, slice.openEnd);
 }
 
 export default function ScriptEditor(props: Props) {
@@ -94,12 +132,16 @@ export default function ScriptEditor(props: Props) {
             return true;
           },
         },
-        transformPasted: rows === 1 ? singleLine : undefined,
+        transformPastedHTML: (html) => sanitizeEditorPasteHtml(html),
+        transformPasted: rows === 1 ? singleLine : sanitizeMultilineSlice,
       },
       onFocus: () => latest.current.onFocus(),
       onUpdate: ({ editor }) => {
-        const { text, ranges } = readContent(editor.state.doc);
-        latest.current.onChange(text, ranges);
+        const raw = readContent(editor.state.doc);
+        const next = rows > 1
+          ? sanitizeMultilineScripts(raw.text, raw.ranges)
+          : sanitizeSingleLineScripts(raw.text, raw.ranges);
+        latest.current.onChange(next.text, next.ranges);
       },
       onTransaction: ({ editor }) => {
         editor.view.dom.classList.toggle('is-empty', editor.isEmpty);

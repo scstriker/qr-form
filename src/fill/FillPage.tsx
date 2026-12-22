@@ -430,6 +430,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     null,
   );
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [submitClosed, setSubmitClosed] = useState(false);
 
   const [step, setStep] = useState<FillStep>(1);
   const [uploadGenerationKey, setUploadGenerationKey] = useState<number>(0);
@@ -536,6 +537,10 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     key: string;
     serializedBody: string;
   } | null>(null);
+  const submitAbortRef = useRef<AbortController | null>(null);
+  const isSubmittingRef = useRef(false);
+  const statusGenerationRef = useRef(0);
+  const statusAbortRef = useRef<AbortController | null>(null);
 
   const rotateIdempotencyKey = useCallback(() => {
     idempotencyKeyRef.current = generateUuidV4();
@@ -588,13 +593,31 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     guideShiftYRef.current = 0;
     setFieldErrors({});
     setGlobalError(null);
+    submitAbortRef.current?.abort();
+    submitAbortRef.current = null;
+    isSubmittingRef.current = false;
     setIsSubmitting(false);
+    statusGenerationRef.current += 1;
+    statusAbortRef.current?.abort();
+    statusAbortRef.current = null;
+    setFormStatus(null);
+    setStatusError(null);
+    setSubmitClosed(false);
     setPendingTypeSwitch(null);
     setPendingDeleteSubformId(null);
     setPendingDeleteDemandId(null);
     setUploadGenerationKey((prev) => prev + 1);
     rotateIdempotencyKey();
   }, [makeInitialDemandList, rotateIdempotencyKey]);
+
+  useEffect(() => {
+    return () => {
+      submitAbortRef.current?.abort();
+      submitAbortRef.current = null;
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = null;
+    };
+  }, []);
 
   const resetAllToBlank = useCallback(() => {
     purgeLegacyFillCaches();
@@ -604,6 +627,14 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   }, [resetAllFormInputs]);
 
   const fetchPublicStatus = useCallback(async (targetSlug: string) => {
+    statusAbortRef.current?.abort();
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+    const generation = statusGenerationRef.current + 1;
+    statusGenerationRef.current = generation;
+    const isStaleStatus = () =>
+      generation !== statusGenerationRef.current || controller.signal.aborted;
+
     try {
       const res = await fetch(
         `/api/v1/form/${encodeURIComponent(targetSlug)}`,
@@ -611,8 +642,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           method: 'GET',
           headers: { Accept: 'application/json' },
           cache: 'no-store',
+          signal: controller.signal,
         },
       );
+      if (isStaleStatus()) {
+        return;
+      }
       if (!res.ok) {
         let msg = `错误：无法加载征集表单状态（HTTP ${res.status}）`;
         try {
@@ -625,14 +660,27 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         } catch {
           // Use default HTTP status error
         }
+        if (isStaleStatus()) {
+          return;
+        }
         setStatusError(msg);
         return;
       }
       const data = (await res.json()) as PublicFormStatusResponse;
+      if (isStaleStatus()) {
+        return;
+      }
       setFormStatus(data);
       setStatusError(null);
     } catch {
+      if (isStaleStatus()) {
+        return;
+      }
       setStatusError('错误：无法连接服务器读取表单状态，请检查网络后刷新重试');
+    } finally {
+      if (statusAbortRef.current === controller) {
+        statusAbortRef.current = null;
+      }
     }
   }, []);
 
@@ -654,7 +702,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     };
   }, [effectiveSlug, fetchPublicStatus, resetAllToBlank]);
 
-  const isOpen = statusError ? false : (formStatus?.isOpen ?? true);
+  const isOpen = statusError || submitClosed ? false : (formStatus?.isOpen ?? true);
   const resolvedSlug = formStatus?.slug || effectiveSlug;
   const quotaCanUpload = formStatus?.quota?.canUpload ?? true;
   const noticeText = formStatus?.notice?.trim() ?? '';
@@ -1317,9 +1365,10 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   ]);
 
   const handleConfirmSubmit = useCallback(async () => {
-    if (isSubmitting || !isOpen) return;
+    if (isSubmittingRef.current || isSubmitting || !isOpen) return;
 
     const currentKey = idempotencyKeyRef.current;
+    const isStaleSubmit = () => idempotencyKeyRef.current !== currentKey;
     let serializedBody: string;
 
     if (
@@ -1359,6 +1408,12 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         : enterprise.trim().replace(/\s+/g, ' ');
     const capturedRespondentTypeLabel = resolveRespondentTypeLabel(enterpriseType);
 
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    submitAbortRef.current?.abort();
+    const controller = new AbortController();
+    submitAbortRef.current = controller;
+
     setIsSubmitting(true);
     setGlobalError(null);
 
@@ -1373,11 +1428,19 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
             'Idempotency-Key': currentKey,
           },
           body: serializedBody,
+          signal: controller.signal,
         },
       );
 
+      if (isStaleSubmit() || controller.signal.aborted) {
+        return;
+      }
+
       if (res.status === 200 || res.status === 201) {
         const data = (await res.json()) as SubmitReceiptResponse;
+        if (isStaleSubmit() || controller.signal.aborted) {
+          return;
+        }
         let downloadPayload: ReceiptDownloadPayload | null = null;
         try {
           const sent = JSON.parse(serializedBody) as {
@@ -1445,6 +1508,10 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         errJson = null;
       }
 
+      if (isStaleSubmit() || controller.signal.aborted) {
+        return;
+      }
+
       if (
         (res.status === 422 || res.status === 400) &&
         errJson?.fieldErrors &&
@@ -1468,6 +1535,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       }
 
       if (res.status === 410) {
+        setSubmitClosed(true);
         setFormStatus((prev) => (prev ? { ...prev, isOpen: false } : prev));
         setGlobalError(
           ensureErrorPrefix(
@@ -1489,11 +1557,22 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         ),
       );
     } catch {
+      if (isStaleSubmit() || controller.signal.aborted) {
+        return;
+      }
       setGlobalError(
         '错误：网络连接中断或服务器未响应，当前填写内容已完整保留，可直接点击确认提交重试',
       );
     } finally {
-      setIsSubmitting(false);
+      const stillActiveSubmit =
+        submitAbortRef.current === controller && !controller.signal.aborted;
+      if (submitAbortRef.current === controller) {
+        submitAbortRef.current = null;
+      }
+      if (stillActiveSubmit) {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+      }
     }
   }, [
     applyValidationFailuresAndFocus,
@@ -2472,6 +2551,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   const hasOperationalNotices =
     receiptMeta === null &&
     (Boolean(statusError) ||
+      submitClosed ||
       (formStatus !== null && !formStatus.isOpen) ||
       noticeText.length > 0 ||
       Boolean(globalError));
@@ -2483,7 +2563,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           <span>{statusError}</span>
         </div>
       ) : null}
-      {formStatus !== null && !formStatus.isOpen ? (
+      {submitClosed || (formStatus !== null && !formStatus.isOpen) ? (
         <div role="status" className="itei-notice-bar itei-notice-bar--warning">
           <span>当前征集已截止或暂停接收填报提交。</span>
         </div>

@@ -848,4 +848,688 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     );
     expect(row2Values.some((v) => v.startsWith("'=SUM(1,2)"))).toBe(true);
   });
+
+  it('提交请求尚未返回时触发 BFCache pageshow 清空后，迟到的成功或失败响应均被丢弃且不会恢复上一份答卷', async () => {
+    let resolveInFlightSubmit: ((res: Response) => void) | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (
+        url.includes('/api/v1/form/instrument-survey-2026/submit') &&
+        init?.method === 'POST'
+      ) {
+        return new Promise<Response>((resolve) => {
+          resolveInFlightSubmit = resolve;
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('整机企业'));
+    });
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-enterprise')!, {
+        target: { value: '前一位填报企业机密名称' },
+      });
+      fireEvent.change(document.getElementById('field-contactName')!, {
+        target: { value: '甲工' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '13800138000' },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-productName')!, {
+        target: { value: '机密光子计数CT样机' },
+      });
+      fireEvent.click(screen.getByLabelText('短板产品'));
+    });
+    await fillRequiredTechnicalInputs('whole');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+    });
+
+    // 发起提交，但服务端响应仍挂起在途
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+    });
+    expect(resolveInFlightSubmit).not.toBeNull();
+
+    // 请求返回前触发浏览器 BFCache pageshow(persisted = true)，清空表单并轮换请求键
+    const bfcacheEvent = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(bfcacheEvent, 'persisted', { value: true });
+    await act(async () => {
+      window.dispatchEvent(bfcacheEvent);
+    });
+
+    expect(document.getElementById('field-enterprise')).toBeNull();
+    expect(screen.queryByText('提交成功')).toBeNull();
+
+    // 旧请求迟到返回 201（模拟底层网络回调在恢复后才结算），绝不能恢复回执页或下载入口
+    await act(async () => {
+      resolveInFlightSubmit!(
+        new Response(
+          JSON.stringify({
+            receipt: 'F261221-STALE0001',
+            seq: 999,
+            submittedAt: 1_797_800_999,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    expect(screen.queryByText('提交成功')).toBeNull();
+    expect(screen.queryByText('F261221-STALE0001')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '下载回执及完整表单（PDF）' }),
+    ).toBeNull();
+    expect(document.body.textContent).not.toContain('前一位填报企业机密名称');
+    expect(document.body.textContent).not.toContain('机密光子计数CT样机');
+  });
+
+  async function fillWholeEnterpriseToReview(productName: string): Promise<void> {
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('整机企业'));
+    });
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-enterprise')!, {
+        target: { value: '跨会话竞态测试企业' },
+      });
+      fireEvent.change(document.getElementById('field-contactName')!, {
+        target: { value: '乙工' },
+      });
+      fireEvent.change(document.getElementById('field-phone')!, {
+        target: { value: '13800138001' },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
+    });
+    await act(async () => {
+      fireEvent.change(document.getElementById('field-productName')!, {
+        target: { value: productName },
+      });
+      fireEvent.click(screen.getByLabelText('短板产品'));
+    });
+    await fillRequiredTechnicalInputs('whole');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+    });
+  }
+
+  function dispatchBfcacheRestore(): void {
+    const bfcacheEvent = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(bfcacheEvent, 'persisted', { value: true });
+    window.dispatchEvent(bfcacheEvent);
+  }
+
+  it('A1 keeps session-2 submitting locked when a late session-1 201/500/network settlement arrives after BFCache wipe', async () => {
+    for (const late of ['201', '500', 'network'] as const) {
+      cleanup();
+      const pending: Array<{
+        resolve: (res: Response) => void;
+        reject: (err: Error) => void;
+      }> = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (
+          url.includes('/api/v1/form/instrument-survey-2026/submit') &&
+          init?.method === 'POST'
+        ) {
+          return new Promise<Response>((resolve, reject) => {
+            pending.push({ resolve, reject });
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(makePublicStatusResponse()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      });
+
+      await act(async () => {
+        renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+      });
+      await fillWholeEnterpriseToReview('会话一产品');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+      });
+      expect(pending).toHaveLength(1);
+
+      await act(async () => {
+        dispatchBfcacheRestore();
+      });
+      await fillWholeEnterpriseToReview('会话二产品');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+      });
+      expect(pending).toHaveLength(2);
+      const session2Button = screen.getByRole('button', {
+        name: /确\s*认\s*提\s*交/,
+      }) as HTMLButtonElement;
+      expect(session2Button.disabled).toBe(true);
+
+      await act(async () => {
+        if (late === 'network') {
+          pending[0]!.reject(new Error('late network'));
+        } else if (late === '500') {
+          pending[0]!.resolve(
+            new Response(JSON.stringify({ error: '错误：会话一服务器故障' }), {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        } else {
+          pending[0]!.resolve(
+            new Response(
+              JSON.stringify({
+                receipt: 'F261221-STALE-A1',
+                seq: 901,
+                submittedAt: 1_797_800_901,
+              }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+      });
+
+      expect(
+        (screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(screen.queryByText('提交成功')).toBeNull();
+      expect(screen.queryByText('F261221-STALE-A1')).toBeNull();
+      expect(screen.queryByText('错误：会话一服务器故障')).toBeNull();
+      expect(screen.queryByText(/网络连接中断或服务器未响应/)).toBeNull();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('A2 discards late 410/422 pollution after BFCache wipe and leaves the blank session open', async () => {
+    for (const late of ['410', '422'] as const) {
+      cleanup();
+      let resolveInFlight: ((res: Response) => void) | null = null;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (
+          url.includes('/api/v1/form/instrument-survey-2026/submit') &&
+          init?.method === 'POST'
+        ) {
+          return new Promise<Response>((resolve) => {
+            resolveInFlight = resolve;
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(makePublicStatusResponse()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      });
+
+      await act(async () => {
+        renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+      });
+      await fillWholeEnterpriseToReview('迟到错误产品');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+      });
+      await act(async () => {
+        dispatchBfcacheRestore();
+      });
+
+      await act(async () => {
+        resolveInFlight!(
+          new Response(
+            JSON.stringify(
+              late === '410'
+                ? { error: '错误：当前征集已暂停或截止接收提交' }
+                : {
+                    error: '错误：部分字段未通过校验，请核对修正',
+                    fieldErrors: { productName: '错误：产品名称无效' },
+                  },
+            ),
+            {
+              status: Number(late),
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        );
+      });
+
+      expect(screen.queryByText('当前征集已截止或暂停接收填报提交。')).toBeNull();
+      expect(screen.queryByText('错误：当前征集已暂停或截止接收提交')).toBeNull();
+      expect(screen.queryByText('错误：产品名称无效')).toBeNull();
+      expect(screen.queryByText('错误：部分字段未通过校验，请核对修正')).toBeNull();
+      expect(screen.getByLabelText('整机企业')).toBeTruthy();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('A3 unlocks submit after a normal 422 or 409 and accepts a corrected 201 resubmit', async () => {
+    for (const firstStatus of [422, 409] as const) {
+      cleanup();
+      let submitCount = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (
+          url.includes('/api/v1/form/instrument-survey-2026/submit') &&
+          init?.method === 'POST'
+        ) {
+          submitCount += 1;
+          if (submitCount === 1) {
+            return new Response(
+              JSON.stringify(
+                firstStatus === 422
+                  ? {
+                      error: '错误：部分字段未通过校验，请核对修正',
+                      fieldErrors: { productName: '错误：请核对产品名称' },
+                    }
+                  : { error: '错误：提交冲突，请重试' },
+              ),
+              {
+                status: firstStatus,
+                headers: { 'Content-Type': 'application/json' },
+              },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              receipt: `F261221-A3-${firstStatus}`,
+              seq: 800 + firstStatus,
+              submittedAt: 1_797_800_800,
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      });
+
+      await act(async () => {
+        renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+      });
+      await fillWholeEnterpriseToReview('待修正产品名称');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+      });
+      if (firstStatus === 422) {
+        await waitFor(() => {
+          expect(document.getElementById('field-productName')).toBeTruthy();
+        });
+        expect(
+          (screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }) as HTMLButtonElement)
+            .disabled,
+        ).toBe(false);
+        await act(async () => {
+          fireEvent.change(document.getElementById('field-productName')!, {
+            target: { value: '已修正产品名称' },
+          });
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: /核\s*对\s*信\s*息/ }));
+        });
+      } else {
+        await waitFor(() => {
+          expect(
+            (screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }) as HTMLButtonElement)
+              .disabled,
+          ).toBe(false);
+        });
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+      });
+      await waitFor(() => {
+        expect(screen.getByText(`F261221-A3-${firstStatus}`)).toBeTruthy();
+      });
+      vi.restoreAllMocks();
+    }
+  });
+
+  function statusUrlOf(input: RequestInfo | URL): string {
+    return typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+  }
+
+  it('ignores a late closed public-status GET after BFCache wipe once a newer GET reopened the form', async () => {
+    const pending: Array<(res: Response) => void> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = statusUrlOf(input);
+      if (
+        url.includes('/api/v1/form/instrument-survey-2026') &&
+        !url.includes('/submit') &&
+        init?.method !== 'POST'
+      ) {
+        return new Promise<Response>((resolve) => {
+          pending.push(resolve);
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+    });
+    const afterMount = pending.length;
+    expect(afterMount).toBeGreaterThanOrEqual(1);
+
+    await act(async () => {
+      dispatchBfcacheRestore();
+    });
+    expect(pending.length).toBeGreaterThan(afterMount);
+
+    await act(async () => {
+      pending[pending.length - 1]!(
+        new Response(JSON.stringify(makePublicStatusResponse({ isOpen: true })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('当前征集已截止或暂停接收填报提交。')).toBeNull();
+      expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+    });
+
+    await act(async () => {
+      pending[0]!(
+        new Response(JSON.stringify(makePublicStatusResponse({ isOpen: false })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    expect(screen.queryByText('当前征集已截止或暂停接收填报提交。')).toBeNull();
+    expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('ignores a stale StrictMode public-status GET that returns isOpen:false after a newer open response', async () => {
+    const pending: Array<(res: Response) => void> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = statusUrlOf(input);
+      if (
+        url.includes('/api/v1/form/instrument-survey-2026') &&
+        !url.includes('/submit') &&
+        init?.method !== 'POST'
+      ) {
+        return new Promise<Response>((resolve) => {
+          pending.push(resolve);
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(
+        <React.StrictMode>
+          <FillPage slug="instrument-survey-2026" />
+        </React.StrictMode>,
+      );
+    });
+    expect(pending.length).toBeGreaterThanOrEqual(2);
+
+    await act(async () => {
+      pending[pending.length - 1]!(
+        new Response(JSON.stringify(makePublicStatusResponse({ isOpen: true })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+    });
+
+    await act(async () => {
+      pending[0]!(
+        new Response(JSON.stringify(makePublicStatusResponse({ isOpen: false })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    expect(screen.queryByText('当前征集已截止或暂停接收填报提交。')).toBeNull();
+    expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('ignores a late public-status GET rejection after BFCache wipe once a newer GET reopened the form', async () => {
+    const pending: Array<{
+      resolve: (res: Response) => void;
+      reject: (err: Error) => void;
+    }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = statusUrlOf(input);
+      if (
+        url.includes('/api/v1/form/instrument-survey-2026') &&
+        !url.includes('/submit') &&
+        init?.method !== 'POST'
+      ) {
+        return new Promise<Response>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+    });
+    const afterMount = pending.length;
+
+    await act(async () => {
+      dispatchBfcacheRestore();
+    });
+    expect(pending.length).toBeGreaterThan(afterMount);
+
+    await act(async () => {
+      pending[pending.length - 1]!.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse({ isOpen: true })), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+    });
+
+    await act(async () => {
+      pending[0]!.reject(new Error('stale network'));
+    });
+
+    expect(
+      screen.queryByText('错误：无法连接服务器读取表单状态，请检查网络后刷新重试'),
+    ).toBeNull();
+    expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('issues only one submit POST when Confirm Submit is double-clicked before isSubmitting re-renders', async () => {
+    let postCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = statusUrlOf(input);
+      if (url.includes('/submit') && init?.method === 'POST') {
+        postCount += 1;
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+    });
+    await fillWholeEnterpriseToReview('双击提交产品');
+
+    const button = screen.getByRole('button', { name: /确\s*认\s*提\s*交/ });
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+
+    expect(postCount).toBe(1);
+    expect(
+      (screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('locks the current session on 410 even when public status has not loaded yet', async () => {
+    let postCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = statusUrlOf(input);
+      if (url.includes('/submit') && init?.method === 'POST') {
+        postCount += 1;
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: '错误：当前征集已暂停或截止接收提交' }), {
+            status: 410,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (
+        url.includes('/api/v1/form/instrument-survey-2026') &&
+        !url.includes('/submit')
+      ) {
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+    });
+    await fillWholeEnterpriseToReview('状态未加载即截止产品');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('错误：当前征集已暂停或截止接收提交')).toBeTruthy();
+    });
+    expect(screen.getByText('当前征集已截止或暂停接收填报提交。')).toBeTruthy();
+    const confirm = screen.getByRole('button', {
+      name: /确\s*认\s*提\s*交/,
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(postCount).toBe(1);
+  });
+
+  it('does not let a late wiped-session 410 close a new blank session whose status GET is still unloaded', async () => {
+    let resolveInFlight: ((res: Response) => void) | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = statusUrlOf(input);
+      if (url.includes('/submit') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolveInFlight = resolve;
+        });
+      }
+      if (
+        url.includes('/api/v1/form/instrument-survey-2026') &&
+        !url.includes('/submit')
+      ) {
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(makePublicStatusResponse()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await act(async () => {
+      renderWithAntdMotionOff(<FillPage slug="instrument-survey-2026" />);
+    });
+    await fillWholeEnterpriseToReview('迟到410产品');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /确\s*认\s*提\s*交/ }));
+    });
+    await act(async () => {
+      dispatchBfcacheRestore();
+    });
+
+    await act(async () => {
+      resolveInFlight!(
+        new Response(JSON.stringify({ error: '错误：当前征集已暂停或截止接收提交' }), {
+          status: 410,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    expect(screen.queryByText('当前征集已截止或暂停接收填报提交。')).toBeNull();
+    expect(screen.queryByText('错误：当前征集已暂停或截止接收提交')).toBeNull();
+    expect(screen.getByLabelText('整机企业')).toBeTruthy();
+    expect((screen.getByLabelText('整机企业') as HTMLInputElement).disabled).toBe(false);
+  });
 });

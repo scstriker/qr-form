@@ -1,5 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
 import { describe, expect, it } from 'vitest';
 import { MEDICAL_TEMPLATE_VERSION } from '../shared/template';
 import type {
@@ -24,6 +27,36 @@ const FONT = new Uint8Array(
   readFileSync(path.join(ROOT, 'src/assets/fonts/NotoSansSC-Regular.ttf')),
 );
 const SAMPLE_DIR = path.join(ROOT, 'artifacts/pdf-samples');
+
+function decodePageContentStreams(doc: PDFDocument): string[] {
+  return doc.getPages().map((page) => {
+    const contents = page.node.Contents();
+    const refs = Array.isArray((contents as unknown as { array?: unknown[] })?.array)
+      ? ((contents as unknown as { array: unknown[] }).array)
+      : contents
+        ? [contents]
+        : [];
+    const chunks: string[] = [];
+    for (const ref of refs) {
+      const obj = doc.context.lookup(ref as never);
+      if (obj instanceof PDFRawStream) {
+        const filter = obj.dict.get(PDFName.of('Filter'));
+        const raw = Buffer.from(obj.contents);
+        const buf =
+          filter && String(filter).includes('FlateDecode') ? inflateSync(raw) : raw;
+        chunks.push(buf.toString('latin1'));
+      }
+    }
+    return chunks.join('\n');
+  });
+}
+
+async function encodePdfHexRun(text: string): Promise<string> {
+  const probe = await PDFDocument.create();
+  probe.registerFontkit(fontkit);
+  const font = await probe.embedFont(FONT, { subset: false, features: { locl: false } });
+  return String(font.encodeText(text));
+}
 
 function wholeAnswers(): WholeSubmissionAnswers {
   return {
@@ -191,5 +224,311 @@ describe('PDF blank templates and filled submission rendering', () => {
       expect(bytes.byteLength).toBeGreaterThan(2000);
       writeFileSync(path.join(SAMPLE_DIR, filename), bytes);
     }
+  }, 60_000);
+
+  it('paginates 60-line supportingMachine across portrait receipt and landscape info without truncation or margin overflow, and preserves scripts on productName & supportingMachine', async () => {
+    const models60 = Array.from({ length: 60 }, (_, idx) =>
+      `M${String(idx + 1).padStart(2, '0')}`,
+    );
+    // Replace M01 and M60 with script-annotated strings while keeping 60 lines <= 300 chars
+    models60[0] = 'M01-10−6';
+    models60[59] = 'M60-Gd2O2S';
+    const supportingMachine = models60.join('\n');
+    expect(supportingMachine.length).toBeLessThanOrEqual(300);
+
+    const m60Offset = supportingMachine.lastIndexOf('M60-Gd2O2S');
+    const answers: PartSubmissionAnswers = {
+      ...partAnswers(),
+      productName: 'Gd2O2S闪烁体探测器',
+      supportingMachine,
+      scripts: {
+        productName: [
+          [2, 3, 'sub'],
+          [4, 5, 'sub'],
+        ],
+        supportingMachine: [
+          [6, 8, 'sup'], // "−6" in "M01-10−6"
+          [m60Offset + 6, m60Offset + 7, 'sub'], // first "2" in "M60-Gd2O2S"
+          [m60Offset + 8, m60Offset + 9, 'sub'], // second "2" in "M60-Gd2O2S"
+        ],
+      },
+    };
+
+    const bytes = await generateFilledSubmissionPdf({
+      receipt: 'F261221-PART60',
+      seq: 301,
+      submittedAt: 1_797_800_300,
+      answers,
+      attachment: { originalName: '六十型号配套证明.zip', sizeBytes: 12_345 },
+      fontBytes: FONT,
+    });
+    mkdirSync(SAMPLE_DIR, { recursive: true });
+    writeFileSync(path.join(SAMPLE_DIR, '回执及填报表-F261221-PART60.pdf'), bytes);
+
+    const doc = await PDFDocument.load(bytes);
+    const pages = doc.getPages();
+    // 60 lines requires 2 portrait receipt pages + 2 landscape table pages = 4 pages total
+    expect(pages.length).toBe(4);
+
+    const portraitPages = pages.filter((p) => p.getSize().height > p.getSize().width);
+    const landscapePages = pages.filter((p) => p.getSize().width > p.getSize().height);
+    expect(portraitPages.length).toBe(2);
+    expect(landscapePages.length).toBe(2);
+
+    const streams = decodePageContentStreams(doc);
+    const portraitStream = streams.slice(0, portraitPages.length).join('\n');
+    const landscapeStream = streams.slice(portraitPages.length).join('\n');
+
+    // Verify full runs for first model, middle model, final model M60, attachment row, and superscript run
+    const [firstRunHex, m36Hex, m60RunHex, zipRowHex, supMinus6Hex, prodPrefixHex] =
+      await Promise.all([
+        encodePdfHexRun('配套整机：M01-10'),
+        encodePdfHexRun('M36'),
+        encodePdfHexRun('M60-Gd'),
+        encodePdfHexRun('证明材料压缩包：六十型号配套证明.zip（12.3 KB）'),
+        encodePdfHexRun('−6'),
+        encodePdfHexRun('产品名称：Gd'),
+      ]);
+
+    expect(portraitStream).toContain(prodPrefixHex);
+    expect(portraitStream).toContain(firstRunHex);
+    expect(portraitStream).toContain(m36Hex);
+    expect(portraitStream).toContain(m60RunHex);
+    expect(portraitStream).toContain(zipRowHex);
+    expect(portraitStream).toContain(supMinus6Hex);
+
+    expect(landscapeStream).toContain(firstRunHex);
+    expect(landscapeStream).toContain(m36Hex);
+    expect(landscapeStream).toContain(m60RunHex);
+    expect(landscapeStream).toContain(zipRowHex);
+    expect(landscapeStream).toContain(supMinus6Hex);
+
+    // Verify scaled superscript/subscript font sizes appear on BOTH receipt (11 * 0.62 = 6.82)
+    // and landscape info block (9 * 0.62 = 5.58)
+    expect(portraitStream).toMatch(/\b6\.82\s+Tf\b/);
+    expect(landscapeStream).toMatch(/\b5\.58\s+Tf\b/);
+
+    // Verify no text matrix (Tm) or rectangle (re) drops below bottom margin tolerance
+    for (const stream of streams) {
+      for (const match of stream.matchAll(
+        /1\s+0\s+0\s+1\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+Tm/g,
+      )) {
+        const y = Number(match[2]);
+        expect(y).toBeGreaterThanOrEqual(18);
+      }
+      for (const match of stream.matchAll(
+        /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re/g,
+      )) {
+        const rectBottom = Number(match[2]);
+        expect(rectBottom).toBeGreaterThanOrEqual(21.5);
+      }
+    }
+  }, 60_000);
+
+  it('keeps the four blank templates on the baseline page counts 1/2/2/1', async () => {
+    const expected = [
+      ['整机产品征集表.pdf', 1],
+      ['配套零部件征集表.pdf', 2],
+      ['零部件产品征集表.pdf', 2],
+      ['高端医疗装备需求调研表.pdf', 1],
+    ] as const;
+    for (const [filename, pages] of expected) {
+      const bytes = new Uint8Array(readFileSync(path.join(ROOT, 'public/templates', filename)));
+      const doc = await PDFDocument.load(bytes);
+      expect(doc.getPageCount(), filename).toBe(pages);
+    }
+  });
+
+  it('sweeps supportingMachine line counts 1..80 and inspects every PDF binary stream for margins, glyphs, completeness, and orphan headers', async () => {
+    const hexBody = (encoded: string) => encoded.replace(/[<>]/g, '');
+    const firstHex = hexBody(await encodePdfHexRun('L01'));
+    const zipHex = hexBody(await encodePdfHexRun('八十行扫描证明.zip'));
+    const retainHex = hexBody(await encodePdfHexRun('请填报人自行留存本文件'));
+
+    for (let lineCount = 1; lineCount <= 80; lineCount += 1) {
+      const lines = Array.from({ length: lineCount }, (_, idx) =>
+        `L${String(idx + 1).padStart(2, '0')}`,
+      );
+      const supportingMachine = lines.join('\n');
+      const lastHex = hexBody(await encodePdfHexRun(lines[lineCount - 1]!));
+      const answers: PartSubmissionAnswers = {
+        ...partAnswers(),
+        productName: '扫描探测器',
+        supportingMachine,
+      };
+      const bytes = await generateFilledSubmissionPdf({
+        receipt: `F261221-SWEEP${String(lineCount).padStart(2, '0')}`,
+        seq: 400 + lineCount,
+        submittedAt: 1_797_800_400,
+        answers,
+        attachment: { originalName: '八十行扫描证明.zip', sizeBytes: 2048 },
+        fontBytes: FONT,
+      });
+
+      const doc = await PDFDocument.load(bytes);
+      const pages = doc.getPages();
+      const streams = decodePageContentStreams(doc);
+      const portraitCount = pages.filter((p) => p.getSize().height > p.getSize().width).length;
+      const all = streams.join('\n');
+
+      expect(all.includes('7367'), `lineCount=${lineCount} glyph 7367`).toBe(false);
+      expect(all.includes('7368'), `lineCount=${lineCount} glyph 7368`).toBe(false);
+      expect(all.includes('7369'), `lineCount=${lineCount} glyph 7369`).toBe(false);
+      expect(all.includes('7370'), `lineCount=${lineCount} glyph 7370`).toBe(false);
+      expect(all).toContain(firstHex);
+      expect(all).toContain(lastHex);
+      expect(all).toContain(zipHex);
+      expect(all).toContain(retainHex);
+
+      pages.forEach((page, pageIdx) => {
+        const stream = streams[pageIdx] ?? '';
+        const { width } = page.getSize();
+        for (const match of stream.matchAll(
+          /1\s+0\s+0\s+1\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+Tm/g,
+        )) {
+          const x = Number(match[1]);
+          const y = Number(match[2]);
+          expect(y, `lineCount=${lineCount} page=${pageIdx + 1} Tm y`).toBeGreaterThanOrEqual(18);
+          expect(x, `lineCount=${lineCount} page=${pageIdx + 1} Tm x`).toBeGreaterThanOrEqual(21.5);
+          expect(x, `lineCount=${lineCount} page=${pageIdx + 1} Tm x max`).toBeLessThanOrEqual(
+            width - 21.5,
+          );
+        }
+        for (const match of stream.matchAll(
+          /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re/g,
+        )) {
+          const rectBottom = Number(match[2]);
+          expect(
+            rectBottom,
+            `lineCount=${lineCount} page=${pageIdx + 1} re bottom`,
+          ).toBeGreaterThanOrEqual(21.5);
+        }
+        for (const match of stream.matchAll(
+          /1\s+0\s+0\s+1\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+cm[\s\S]{0,120}?0\s+0\s+m/g,
+        )) {
+          expect(
+            Number(match[2]),
+            `lineCount=${lineCount} page=${pageIdx + 1} path-rect bottom`,
+          ).toBeGreaterThanOrEqual(21.5);
+        }
+
+        if (
+          page.getSize().width > page.getSize().height &&
+          stream.includes('0.91 0.93 0.96 rg')
+        ) {
+          expect(
+            /\b8\s+Tf\b/.test(stream),
+            `lineCount=${lineCount} page=${pageIdx + 1} orphan header`,
+          ).toBe(true);
+        }
+      });
+
+      expect(portraitCount).toBeGreaterThanOrEqual(1);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }, 300_000);
+
+  it('B1 generates 150-line and 300-wide-char supportingMachine PDFs without overflow or runaway pagination', async () => {
+    const cases = [
+      { name: '150-lines', supportingMachine: '1\n'.repeat(150).trim() },
+      { name: '300-W', supportingMachine: 'W'.repeat(300) },
+    ] as const;
+
+    for (const sample of cases) {
+      const started = Date.now();
+      const bytes = await generateFilledSubmissionPdf({
+        receipt: `F261221-${sample.name}`,
+        seq: 501,
+        submittedAt: 1_797_800_500,
+        answers: {
+          ...partAnswers(),
+          supportingMachine: sample.supportingMachine,
+        },
+        attachment: null,
+        fontBytes: FONT,
+      });
+      expect(Date.now() - started).toBeLessThan(20_000);
+      const doc = await PDFDocument.load(bytes);
+      expect(doc.getPageCount()).toBeGreaterThan(1);
+      expect(doc.getPageCount()).toBeLessThan(40);
+      const streams = decodePageContentStreams(doc);
+      const all = streams.join('\n');
+      expect(all.includes('7367') || all.includes('7368') || all.includes('7369') || all.includes('7370')).toBe(
+        false,
+      );
+      doc.getPages().forEach((page, pageIdx) => {
+        const stream = streams[pageIdx] ?? '';
+        const { width } = page.getSize();
+        for (const match of stream.matchAll(
+          /1\s+0\s+0\s+1\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+Tm/g,
+        )) {
+          expect(Number(match[2])).toBeGreaterThanOrEqual(18);
+          expect(Number(match[1])).toBeGreaterThanOrEqual(21.5);
+          expect(Number(match[1])).toBeLessThanOrEqual(width - 21.5);
+        }
+        for (const match of stream.matchAll(
+          /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re/g,
+        )) {
+          expect(Number(match[2])).toBeGreaterThanOrEqual(21.5);
+        }
+        for (const match of stream.matchAll(
+          /1\s+0\s+0\s+1\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+cm[\s\S]{0,120}?0\s+0\s+m/g,
+        )) {
+          expect(Number(match[2])).toBeGreaterThanOrEqual(21.5);
+        }
+      });
+    }
+  }, 60_000);
+
+  it('B2 keeps shifted productName/supportingMachine scripts off the fullwidth colon and preserves surrogate-adjacent marks', async () => {
+    const productName = 'A𠀀Z';
+    const supportingMachine = 'B𠀀Y';
+    const answers: PartSubmissionAnswers = {
+      ...partAnswers(),
+      productName,
+      supportingMachine,
+      scripts: {
+        productName: [
+          [0, 1, 'sup'],
+          [1, 3, 'sub'],
+          [3, 4, 'sub'],
+        ],
+        supportingMachine: [
+          [0, 1, 'sup'],
+          [1, 3, 'sub'],
+          [3, 4, 'sub'],
+        ],
+      },
+    };
+    const bytes = await generateFilledSubmissionPdf({
+      receipt: 'F261221-B2',
+      seq: 502,
+      submittedAt: 1_797_800_502,
+      answers,
+      attachment: null,
+      fontBytes: FONT,
+    });
+    const doc = await PDFDocument.load(bytes);
+    const streams = decodePageContentStreams(doc);
+    const portrait = streams
+      .filter((_, idx) => doc.getPages()[idx]!.getSize().height > doc.getPages()[idx]!.getSize().width)
+      .join('\n');
+    const landscape = streams
+      .filter((_, idx) => doc.getPages()[idx]!.getSize().width > doc.getPages()[idx]!.getSize().height)
+      .join('\n');
+
+    const hexBody = (encoded: string) => encoded.replace(/[<>]/g, '');
+    const productPrefix = hexBody(await encodePdfHexRun('产品名称：'));
+    const machinePrefix = hexBody(await encodePdfHexRun('配套整机：'));
+    const productFirst = hexBody(await encodePdfHexRun('A'));
+    const machineFirst = hexBody(await encodePdfHexRun('B'));
+    expect(portrait).toContain(productPrefix);
+    expect(portrait).toContain(machinePrefix);
+    expect(portrait).toContain(productFirst);
+    expect(portrait).toContain(machineFirst);
+    expect(portrait).toMatch(/\b6\.82\s+Tf\b/);
+    expect(landscape).toContain(machinePrefix);
+    expect(landscape).toMatch(/\b5\.58\s+Tf\b/);
+    expect(portrait.includes('7367') || landscape.includes('7367')).toBe(false);
   }, 60_000);
 });

@@ -2,6 +2,76 @@ import type { PDFFont } from 'pdf-lib';
 import type { ScriptRange } from '../schema-types';
 import { textRuns } from '../scripts';
 
+const UNICODE_SUPERSCRIPT: Record<string, string> = {
+  '⁰': '0',
+  '¹': '1',
+  '²': '2',
+  '³': '3',
+  '⁴': '4',
+  '⁵': '5',
+  '⁶': '6',
+  '⁷': '7',
+  '⁸': '8',
+  '⁹': '9',
+  '⁺': '+',
+  '⁻': '−',
+};
+const UNICODE_SUBSCRIPT: Record<string, string> = {
+  '₀': '0',
+  '₁': '1',
+  '₂': '2',
+  '₃': '3',
+  '₄': '4',
+  '₅': '5',
+  '₆': '6',
+  '₇': '7',
+  '₈': '8',
+  '₉': '9',
+};
+
+function rangeCovers(ranges: ScriptRange[] | undefined, index: number): boolean {
+  return Boolean(ranges?.some(([start, end]) => index >= start && index < end));
+}
+
+function mergeScriptRanges(ranges: ScriptRange[]): ScriptRange[] {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: ScriptRange[] = [];
+  for (const range of sorted) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev[2] === range[2] && range[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], range[1]);
+    } else {
+      merged.push([range[0], range[1], range[2]]);
+    }
+  }
+  return merged;
+}
+
+/** Map Unicode super/subscripts onto ordinary glyphs plus formatted script ranges. */
+export function expandUnicodeScripts(
+  text: string,
+  ranges?: ScriptRange[],
+): { text: string; ranges: ScriptRange[] | undefined } {
+  let next = '';
+  const extra: ScriptRange[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    const sup = UNICODE_SUPERSCRIPT[ch];
+    const sub = UNICODE_SUBSCRIPT[ch];
+    if (sup || sub) {
+      const start = next.length;
+      next += sup ?? sub;
+      if (!rangeCovers(ranges, i)) {
+        extra.push([start, next.length, sup ? 'sup' : 'sub']);
+      }
+      continue;
+    }
+    next += ch;
+  }
+  if (!extra.length) return { text: next, ranges };
+  return { text: next, ranges: mergeScriptRanges([...(ranges ?? []), ...extra]) };
+}
+
 export interface LaidOutRun {
   text: string;
   script?: 'sup' | 'sub';
@@ -43,8 +113,9 @@ export function layoutScriptText(
   baseSize: number,
   maxWidth: number,
 ): LaidOutLine[] {
-  const source = text ?? '';
-  const runs = textRuns(source, ranges);
+  const expanded = expandUnicodeScripts(text ?? '', ranges);
+  const source = expanded.text;
+  const runs = textRuns(source, expanded.ranges);
   const lines: LaidOutLine[] = [];
   let current: LaidOutLine = [];
   let currentWidth = 0;

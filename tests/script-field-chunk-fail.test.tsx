@@ -69,3 +69,33 @@ it('C3 keeps synchronously pasted superscript text editable after ScriptEditor c
   });
   expect(second).toBe(true);
 });
+
+it('keeps the original superscript when appending text after ScriptEditor chunk load failure', async () => {
+  const { container } = render(
+    <React.StrictMode>
+      <Field />
+    </React.StrictMode>,
+  );
+  const input = screen.getByRole('textbox') as HTMLInputElement;
+  fireEvent.paste(input, {
+    clipboardData: {
+      getData: (type: string) =>
+        type === 'text/html' ? '10<sup>−6</sup>' : type === 'text/plain' ? '10−6' : '',
+    },
+  });
+
+  expect(container.querySelector('output')?.textContent).toBe(
+    JSON.stringify({ value: '10−6', ranges: [[2, 4, 'sup']] }),
+  );
+
+  await waitFor(() => {
+    expect(screen.getByRole('alert').textContent).toMatch(/上下标编辑器加载失败/);
+  });
+
+  const recovered = screen.getByRole('textbox') as HTMLInputElement;
+  expect(recovered.readOnly).toBe(false);
+  fireEvent.change(recovered, { target: { value: '10−6X' } });
+  expect(container.querySelector('output')?.textContent).toBe(
+    JSON.stringify({ value: '10−6X', ranges: [[2, 4, 'sup']] }),
+  );
+});

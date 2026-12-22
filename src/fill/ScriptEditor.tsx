@@ -161,10 +161,14 @@ export default function ScriptEditor(props: Props) {
       instance.view.focus();
     };
     if (initial) {
-      instance.commands.setTextSelection({ from: initial.start + 1, to: initial.end + 1 });
-      if (typeof initial.command === 'string') apply.current(initial.command);
-      else {
-        instance.view.pasteHTML(initial.command.html, initial.command.event);
+      const max = instance.state.doc.content.size;
+      const from = Math.max(1, Math.min(initial.start + 1, Math.max(1, max - 1)));
+      const to = Math.max(from, Math.min(initial.end + 1, Math.max(from, max - 1)));
+      if (typeof initial.command === 'string') {
+        instance.commands.setTextSelection({ from, to });
+        apply.current(initial.command);
+      } else {
+        instance.commands.setTextSelection(to);
         instance.view.focus();
       }
     }

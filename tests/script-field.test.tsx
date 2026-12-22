@@ -800,6 +800,36 @@ it('does not swallow a second paste while the rich editor chunk is loading', asy
   expect(readSnapshot(container).value).not.toBe('10−610−6MORE');
 });
 
+it('keeps a replacement paste made while the rich editor chunk is loading', async () => {
+  const { container } = render(<React.StrictMode><Field rows={1} /></React.StrictMode>);
+  const input = screen.getByRole('textbox') as HTMLInputElement;
+  pasteHtml(input, 'X<sup>2</sup>', 'X2');
+  expect(readSnapshot(container)).toEqual({
+    value: 'X2',
+    ranges: [[1, 2, 'sup']],
+  });
+  expect(screen.getByText('正在载入上下标编辑器…')).toBeTruthy();
+
+  const loadingInput = screen.getByRole('textbox') as HTMLInputElement;
+  loadingInput.setSelectionRange(0, loadingInput.value.length);
+  pasteHtml(loadingInput, '', 'Y3');
+  expect(readSnapshot(container)).toEqual({
+    value: 'Y3',
+    ranges: [],
+  });
+
+  await waitFor(() => {
+    expect(container.querySelector('[contenteditable="true"]')).toBeTruthy();
+    expect(readSnapshot(container)).toEqual({
+      value: 'Y3',
+      ranges: [],
+    });
+  });
+  expect(container.querySelector('[contenteditable="true"]')?.textContent).toBe('Y3');
+  expect(container.querySelector('sup,sub')).toBeNull();
+  expect(readSnapshot(container).value).not.toBe('X2');
+});
+
 it('never turns pasted stylesheet CSS into superscript or subscript marks', async () => {
   const { container } = render(<React.StrictMode><Field rows={1} /></React.StrictMode>);
   const styleInput = screen.getByRole('textbox') as HTMLInputElement;
@@ -938,6 +968,59 @@ it('after editor load, HTML paste preserves consecutive ordinary spaces', async 
       expect(readSnapshot(container).value).toBe('P  额定');
     });
   }
+});
+
+it('first paste of Word MsoSuper and MsoSub marks the encoded run even after the stylesheet is stripped', async () => {
+  const { container } = render(<React.StrictMode><Field rows={1} /></React.StrictMode>);
+  pasteHtml(
+    screen.getByRole('textbox'),
+    '<style>.MsoSuper{vertical-align:super}</style>H<span class="MsoSuper">2</span>O',
+    'H2O',
+  );
+  expect(readSnapshot(container)).toEqual({
+    value: 'H2O',
+    ranges: [[1, 2, 'sup']],
+  });
+  await waitFor(() => {
+    expect(container.querySelector('[contenteditable="true"]')).toBeTruthy();
+    expect(readSnapshot(container)).toEqual({
+      value: 'H2O',
+      ranges: [[1, 2, 'sup']],
+    });
+  });
+  expect(container.querySelector('sup')?.textContent).toBe('2');
+
+  cleanup();
+  const sub = render(<React.StrictMode><Field rows={1} /></React.StrictMode>);
+  pasteHtml(
+    screen.getByRole('textbox'),
+    'H<span class="MsoSub">2</span>O',
+    'H2O',
+  );
+  expect(readSnapshot(sub.container)).toEqual({
+    value: 'H2O',
+    ranges: [[1, 2, 'sub']],
+  });
+  await waitFor(() => {
+    expect(sub.container.querySelector('[contenteditable="true"]')).toBeTruthy();
+    expect(readSnapshot(sub.container)).toEqual({
+      value: 'H2O',
+      ranges: [[1, 2, 'sub']],
+    });
+  });
+  expect(sub.container.querySelector('sub')?.textContent).toBe('2');
+
+  cleanup();
+  const styleOnly = render(<React.StrictMode><Field rows={1} /></React.StrictMode>);
+  const styleInput = screen.getByRole('textbox') as HTMLInputElement;
+  const stylePrevented = !pasteHtml(
+    styleInput,
+    '<head><style>.MsoSuper{vertical-align:super}</style></head><p>hello</p>',
+    'hello',
+  );
+  applyNativePasteIfNeeded(styleInput, stylePrevented, 'hello');
+  expect(readSnapshot(styleOnly.container)).toEqual({ value: 'hello', ranges: [] });
+  expect(styleOnly.container.querySelector('sup,sub')).toBeNull();
 });
 
 it('after editor load, Word MsoSuper marks only the encoded run and C1 stays A B2', async () => {

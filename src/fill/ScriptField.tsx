@@ -21,7 +21,7 @@ export type ScriptFieldProps = {
   onChange: (text: string, ranges: ScriptRange[]) => void;
 };
 
-const RICH_SCRIPT_HTML_RE = /<(?:sub|sup)\b|vertical-align\s*:\s*(?:sub|super)\b/i;
+const RICH_SCRIPT_HTML_RE = /<(?:sub|sup)\b|vertical-align\s*:\s*(?:sub|super)\b|(?:^|[\s"'])Mso(?:Super|Sub)(?:[\s"']|$)/i;
 const BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT',
   'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3',
@@ -29,6 +29,8 @@ const BLOCK_TAGS = new Set([
   'SECTION', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'UL',
 ]);
 const IGNORED_TAGS = new Set(['HEAD', 'META', 'LINK', 'STYLE', 'SCRIPT', 'NOSCRIPT', 'TEMPLATE', 'TITLE']);
+const WORD_SUPER_CLASS_RE = /(?:^|\s)MsoSuper(?:\s|$)/i;
+const WORD_SUB_CLASS_RE = /(?:^|\s)MsoSub(?:\s|$)/i;
 
 function detectNodeScript(el: Element, inherited?: 'sup' | 'sub'): 'sup' | 'sub' | undefined {
   const tag = el.tagName.toUpperCase();
@@ -37,6 +39,9 @@ function detectNodeScript(el: Element, inherited?: 'sup' | 'sub'): 'sup' | 'sub'
   const styleAttr = el.getAttribute('style') ?? '';
   if (/vertical-align\s*:\s*super\b/i.test(styleAttr)) return 'sup';
   if (/vertical-align\s*:\s*sub\b/i.test(styleAttr)) return 'sub';
+  const className = el.getAttribute('class') ?? '';
+  if (WORD_SUPER_CLASS_RE.test(className)) return 'sup';
+  if (WORD_SUB_CLASS_RE.test(className)) return 'sub';
   return inherited;
 }
 
@@ -122,9 +127,6 @@ function singleLinePasteNeedsSanitize(html: string, plain: string): boolean {
     || SINGLE_LINE_HTML_PAYLOAD_CTRL_RE.test(fragment)
     || SINGLE_LINE_CTRL_RE.test(plain);
 }
-
-const WORD_SUPER_CLASS_RE = /(?:^|\s)MsoSuper(?:\s|$)/i;
-const WORD_SUB_CLASS_RE = /(?:^|\s)MsoSub(?:\s|$)/i;
 
 function promoteWordScriptClasses(root: ParentNode): void {
   root.querySelectorAll('[class]').forEach((node) => {
@@ -380,6 +382,52 @@ function parsePastedRichHtml(
     : sanitizeMultilineScripts(text, ranges);
 }
 
+function insertedScriptKind(
+  ranges: ScriptRange[] | undefined,
+  index: number,
+): 'sup' | 'sub' | undefined {
+  for (const [start, end, kind] of ranges ?? []) {
+    if (index > start && index < end) return kind;
+  }
+  return undefined;
+}
+
+/** Keep unaffected marks when native text changes, matching editor inclusive:false edges. */
+function adjustRangesForNativeEdit(
+  previousText: string,
+  nextText: string,
+  previousRanges: ScriptRange[] | undefined,
+): ScriptRange[] {
+  let prefix = 0;
+  while (
+    prefix < previousText.length &&
+    prefix < nextText.length &&
+    previousText.charAt(prefix) === nextText.charAt(prefix)
+  ) {
+    prefix += 1;
+  }
+  let previousEnd = previousText.length;
+  let nextEnd = nextText.length;
+  while (
+    previousEnd > prefix &&
+    nextEnd > prefix &&
+    previousText.charAt(previousEnd - 1) === nextText.charAt(nextEnd - 1)
+  ) {
+    previousEnd -= 1;
+    nextEnd -= 1;
+  }
+  const inserted = nextText.slice(prefix, nextEnd);
+  const kind = inserted ? insertedScriptKind(previousRanges, prefix) : undefined;
+  return spliceTextAndRanges(
+    previousText,
+    previousRanges,
+    prefix,
+    previousEnd,
+    inserted,
+    kind ? [[0, inserted.length, kind]] : [],
+  ).ranges;
+}
+
 function spliceTextAndRanges(
   baseText: string,
   baseRanges: ScriptRange[] | undefined,
@@ -484,12 +532,12 @@ export function ScriptField(props: ScriptFieldProps) {
     'data-guide-control': 'true',
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const nextValue = event.target.value;
-      commit(
-        rows > 1
-          ? sanitizeMultilineScripts(nextValue, []).text
-          : sanitizeSingleLineScripts(nextValue, []).text,
-        [],
-      );
+      const current = live.current;
+      const adjusted = adjustRangesForNativeEdit(current.text, nextValue, current.ranges);
+      const sanitized = rows > 1
+        ? sanitizeMultilineScripts(nextValue, adjusted)
+        : sanitizeSingleLineScripts(nextValue, adjusted);
+      commit(sanitized.text, sanitized.ranges);
     },
     onPaste: (event: React.ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       if (disabled || failed) return;

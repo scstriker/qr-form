@@ -531,4 +531,89 @@ describe('PDF blank templates and filled submission rendering', () => {
     expect(landscape).toMatch(/\b5\.58\s+Tf\b/);
     expect(portrait.includes('7367') || landscape.includes('7367')).toBe(false);
   }, 60_000);
+
+  it('draws Unicode super/subscripts with real glyphs instead of missing-glyph 0000', async () => {
+    const hexBody = (encoded: string) => encoded.replace(/[<>]/g, '');
+    const glyphIds = (stream: string) =>
+      [...stream.matchAll(/<([0-9A-Fa-f]+)>/g)].flatMap((match) => {
+        const body = match[1] ?? '';
+        const ids: string[] = [];
+        for (let i = 0; i + 4 <= body.length; i += 4) ids.push(body.slice(i, i + 4).toUpperCase());
+        return ids;
+      });
+
+    expect(hexBody(await encodePdfHexRun('₂'))).toBe('0000');
+    expect(hexBody(await encodePdfHexRun('⁻'))).toBe('0000');
+    expect(hexBody(await encodePdfHexRun('⁶'))).toBe('0000');
+    expect(hexBody(await encodePdfHexRun('³'))).not.toBe('0000');
+    expect(hexBody(await encodePdfHexRun('²'))).not.toBe('0000');
+
+    const answers: PartSubmissionAnswers = {
+      ...partAnswers(),
+      productName: 'CO₂传感器',
+      supportingMachine: 'H₂O 10⁻⁶ mm³ X²',
+    };
+    const bytes = await generateFilledSubmissionPdf({
+      receipt: 'F261221-UNICODE-SCRIPTS',
+      seq: 601,
+      submittedAt: 1_797_800_601,
+      answers,
+      attachment: null,
+      fontBytes: FONT,
+    });
+    const doc = await PDFDocument.load(bytes);
+    const streams = decodePageContentStreams(doc);
+    const portrait = streams
+      .filter((_, idx) => doc.getPages()[idx]!.getSize().height > doc.getPages()[idx]!.getSize().width)
+      .join('\n');
+    const landscape = streams
+      .filter((_, idx) => doc.getPages()[idx]!.getSize().width > doc.getPages()[idx]!.getSize().height)
+      .join('\n');
+    const all = streams.join('\n');
+
+    expect(glyphIds(all)).not.toContain('0000');
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('CO')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('2')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('传感器')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('H')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('O')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('10')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('−')));
+    expect(portrait).toContain(hexBody(await encodePdfHexRun('6')));
+    expect(landscape).toContain(hexBody(await encodePdfHexRun('CO')));
+    expect(landscape).toContain(hexBody(await encodePdfHexRun('H')));
+    expect(landscape).toContain(hexBody(await encodePdfHexRun('10')));
+    expect(portrait).toMatch(/\b6\.82\s+Tf\b/);
+    expect(landscape).toMatch(/\b5\.58\s+Tf\b/);
+
+    const formatted = await generateFilledSubmissionPdf({
+      receipt: 'F261221-FORMATTED-SCRIPTS',
+      seq: 602,
+      submittedAt: 1_797_800_602,
+      answers: {
+        ...partAnswers(),
+        productName: 'CO2',
+        supportingMachine: '10−6',
+        scripts: {
+          productName: [[2, 3, 'sub']],
+          supportingMachine: [[2, 4, 'sup']],
+        },
+      },
+      attachment: null,
+      fontBytes: FONT,
+    });
+    const formattedDoc = await PDFDocument.load(formatted);
+    const formattedStreams = decodePageContentStreams(formattedDoc);
+    const formattedPortrait = formattedStreams
+      .filter((_, idx) => formattedDoc.getPages()[idx]!.getSize().height > formattedDoc.getPages()[idx]!.getSize().width)
+      .join('\n');
+    const formattedLandscape = formattedStreams
+      .filter((_, idx) => formattedDoc.getPages()[idx]!.getSize().width > formattedDoc.getPages()[idx]!.getSize().height)
+      .join('\n');
+    expect(glyphIds(formattedStreams.join('\n'))).not.toContain('0000');
+    expect(formattedPortrait).toMatch(/\b6\.82\s+Tf\b/);
+    expect(formattedLandscape).toMatch(/\b5\.58\s+Tf\b/);
+    expect(formattedPortrait).toContain(hexBody(await encodePdfHexRun('2')));
+    expect(formattedPortrait).toContain(hexBody(await encodePdfHexRun('−6')));
+  }, 60_000);
 });

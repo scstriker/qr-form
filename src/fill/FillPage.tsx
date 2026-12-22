@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Modal, Radio } from 'antd';
+import { Button, Modal } from 'antd';
 import type {
   EnterpriseType,
   HospitalDemandFieldKey,
@@ -8,8 +8,6 @@ import type {
   MedicalCategory,
   ProductType,
   PublicFormStatusResponse,
-  ScriptMap,
-  ScriptRange,
   MedicalSubmissionAnswers,
   SubmitPayload,
   SubmitReceiptResponse,
@@ -46,8 +44,6 @@ import {
   validateSubmissionPayload,
 } from '../../shared/validator';
 import { AppShell } from '../components/AppShell';
-import { scriptText } from '../components/ScriptText';
-import { ScriptField } from './ScriptField';
 import { ReceiptView, type ReceiptDownloadPayload } from './ReceiptView';
 import { TemplateDownloadBar } from './TemplateDownloadBar';
 import {
@@ -193,11 +189,11 @@ function isHospitalDemandNonEmpty(item: UiHospitalDemand): boolean {
   );
 }
 
-function formatSubformCardTitle(sub: UiWholeSubform, idx?: number, ranges?: ScriptRange[]) {
+function formatSubformCardTitle(sub: UiWholeSubform, idx?: number) {
   const cat = sub.category.trim();
   const tech = sub.fields.techItem.trim();
   if (cat && tech) {
-    return <>{cat} · {scriptText(sub.fields.techItem, ranges)}</>;
+    return `${cat} · ${tech}`;
   }
   if (cat) {
     return cat;
@@ -205,12 +201,57 @@ function formatSubformCardTitle(sub: UiWholeSubform, idx?: number, ranges?: Scri
   return typeof idx === 'number' ? `配套部件 ${idx + 1}` : '待填写配套部件';
 }
 
-function formatHospitalDemandCardTitle(item: UiHospitalDemand, idx: number, ranges?: ScriptRange[]) {
+function formatHospitalDemandCardTitle(item: UiHospitalDemand, idx: number) {
   const eq = item.equipmentName.trim();
   if (eq) {
-    return <>攻关装备 {idx + 1} · {scriptText(item.equipmentName, ranges)}</>;
+    return `攻关装备 ${idx + 1} · ${eq}`;
   }
   return `攻关装备 ${idx + 1}`;
+}
+
+function PlainTextControl({
+  id,
+  value,
+  placeholder,
+  rows = 1,
+  disabled,
+  onFocus,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  placeholder?: string;
+  rows?: number;
+  disabled: boolean;
+  onFocus: () => void;
+  onChange: (value: string) => void;
+}) {
+  if (rows <= 1) {
+    return (
+      <input
+        id={id}
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        data-guide-control="true"
+        onFocus={onFocus}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+  return (
+    <textarea
+      id={id}
+      value={value}
+      placeholder={placeholder}
+      rows={rows}
+      disabled={disabled}
+      data-guide-control="true"
+      onFocus={onFocus}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
 }
 
 function resolveRespondentTypeLabel(type: EnterpriseType | ''): string {
@@ -454,16 +495,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   const [phone, setPhone] = useState<string>('');
 
   // Step 2 Enterprise product fields
-  const [scripts, setScripts] = useState<ScriptMap>({});
-  const updateScripts = (key: string, ranges: ScriptRange[]) => {
-    setScripts((prev) => {
-      if (!ranges.length && !prev[key]) return prev;
-      const next = { ...prev };
-      if (ranges.length) next[key] = ranges;
-      else delete next[key];
-      return next;
-    });
-  };
   const [productName, setProductName] = useState<string>('');
   const [productType, setProductType] = useState<ProductType | ''>('');
   const [wholeFields, setWholeFields] = useState<TechnicalFields>(
@@ -576,7 +607,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     setExpertName('');
     setTitle('');
     setPhone('');
-    setScripts({});
     setProductName('');
     setProductType('');
     setWholeFields(createEmptyTechnicalFields());
@@ -763,9 +793,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           enterpriseType !== 'hospital' &&
           nextType === 'hospital');
 
-      // Switching enterprise types preserves just the shared product name.
-      setScripts((prev): ScriptMap => !switchingTrack && prev.productName
-        ? { productName: prev.productName } : {});
       if (switchingTrack) {
         if (nextType === 'hospital') {
           setEnterprise('');
@@ -1039,7 +1066,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       const removedIdx = subformsRef.current.findIndex((item) => item.uiId === uiId);
       setSubforms((prev) => prev.filter((item) => item.uiId !== uiId));
       setFieldErrors((prev) => shiftIndexedFields(prev, 'subforms', removedIdx));
-      setScripts((prev) => shiftIndexedFields(prev, 'subforms', removedIdx));
       setPendingDeleteSubformId(null);
       rotateIdempotencyKey();
     },
@@ -1109,7 +1135,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         return filtered.length > 0 ? filtered : makeInitialDemandList();
       });
       setFieldErrors((prev) => shiftIndexedFields(prev, 'demands', removedIdx));
-      setScripts((prev) => shiftIndexedFields(prev, 'demands', removedIdx));
       setPendingDeleteDemandId(null);
       rotateIdempotencyKey();
     },
@@ -1146,17 +1171,9 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
   );
 
   const buildCandidatePayload = useCallback((): SubmitPayload => {
-    const visibleScripts = { ...scripts };
-    if (enterpriseType === 'hospital') {
-      demands.forEach((item, i) => {
-        if (item.currentOrigin === '暂未配置') delete visibleScripts['demands.' + i + '.brandAndYear'];
-      });
-    }
-    const formatting = Object.keys(visibleScripts).length ? { scripts: visibleScripts } : {};
     if (enterpriseType === 'hospital') {
       return {
         answers: {
-          ...formatting,
           enterpriseType: 'hospital',
           hospitalName,
           department,
@@ -1186,7 +1203,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     if (enterpriseType === 'whole') {
       return {
         answers: {
-          ...formatting,
           enterpriseType: 'whole',
           enterprise,
           contactName,
@@ -1205,7 +1221,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
 
     return {
       answers: {
-        ...formatting,
         enterpriseType: enterpriseType || undefined,
         enterprise,
         contactName,
@@ -1219,7 +1234,6 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     };
   }, [
     contactName,
-    scripts,
     demands,
     department,
     enterprise,
@@ -1964,13 +1978,13 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
     wholeGuideTab,
   ]);
 
-  const renderCategoryRadioOptions = (
+  const renderLabeledRadioOptions = <T extends string>(
     domId: string,
     radioName: string,
-    options: readonly MedicalCategory[],
-    currentValue: MedicalCategory | '',
-    onSelect: (cat: MedicalCategory) => void,
-    guideFocusMode?: WholeGuideTab,
+    options: readonly { value: T; label: string }[],
+    currentValue: T | '',
+    onSelect: (value: T) => void,
+    onActivate?: () => void,
   ) => (
     <div
       id={domId}
@@ -1979,11 +1993,11 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       data-guide-control="true"
       className="itei-radio-stack"
     >
-      {options.map((cat) => {
-        const checked = currentValue === cat;
+      {options.map((opt) => {
+        const checked = currentValue === opt.value;
         return (
           <label
-            key={cat}
+            key={opt.value}
             className={`itei-radio-option${checked ? ' is-selected' : ''}${
               !isOpen ? ' is-disabled' : ''
             }`}
@@ -1991,19 +2005,36 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
             <input
               type="radio"
               name={radioName}
-              value={cat}
+              value={opt.value}
               checked={checked}
               disabled={!isOpen}
-              onFocus={() => activateGuideField('category', domId, guideFocusMode)}
-              onClick={() => activateGuideField('category', domId, guideFocusMode)}
-              onChange={() => onSelect(cat)}
+              onFocus={onActivate}
+              onClick={onActivate}
+              onChange={() => onSelect(opt.value)}
             />
-            <span>{cat}</span>
+            <span>{opt.label}</span>
           </label>
         );
       })}
     </div>
   );
+
+  const renderCategoryRadioOptions = (
+    domId: string,
+    radioName: string,
+    options: readonly MedicalCategory[],
+    currentValue: MedicalCategory | '',
+    onSelect: (cat: MedicalCategory) => void,
+    guideFocusMode?: WholeGuideTab,
+  ) =>
+    renderLabeledRadioOptions(
+      domId,
+      radioName,
+      options.map((cat) => ({ value: cat, label: cat })),
+      currentValue,
+      onSelect,
+      () => activateGuideField('category', domId, guideFocusMode),
+    );
 
   const renderTechnicalFieldInputs = (
     prefix: string,
@@ -2052,19 +2083,14 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           {def.requirementNote ? (
             <p className="itei-field__note">{def.requirementNote}</p>
           ) : null}
-          <ScriptField
+          <PlainTextControl
             id={domId}
-            label={def.label}
             value={val}
-            ranges={scripts[errKey]}
             rows={isSingleLine ? 1 : 4}
             placeholder={def.placeholder}
             disabled={!isOpen}
             onFocus={handleFocus}
-            onChange={(text, ranges) => {
-              updateScripts(errKey, ranges);
-              onFieldChange(def.key, text);
-            }}
+            onChange={(text) => onFieldChange(def.key, text)}
           />
           {errMsg ? (
             <p role="alert" className="itei-field__error">
@@ -2118,31 +2144,15 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
               </span>
               {def.label}
             </span>
-            <div
-              id={domId}
-              data-guide-control="true"
-              tabIndex={-1}
-              onFocus={handleFocus}
-            >
-              <Radio.Group
-                value={currentVal || undefined}
-                disabled={!isOpen}
-                onChange={(e) =>
-                  handleDemandFieldChange(
-                    idx,
-                    item.uiId,
-                    def.key,
-                    String(e.target.value),
-                  )
-                }
-              >
-                {radioOptions.map((opt) => (
-                  <Radio key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </Radio>
-                ))}
-              </Radio.Group>
-            </div>
+            {renderLabeledRadioOptions(
+              domId,
+              errKey,
+              radioOptions,
+              currentVal,
+              (value) =>
+                handleDemandFieldChange(idx, item.uiId, def.key, value),
+              handleFocus,
+            )}
             {errMsg ? (
               <p role="alert" className="itei-field__error">
                 {errMsg}
@@ -2184,19 +2194,14 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           {def.requirementNote ? (
             <p className="itei-field__note">{def.requirementNote}</p>
           ) : null}
-          <ScriptField
+          <PlainTextControl
             id={domId}
-            label={def.label}
             value={strVal}
-            ranges={scripts[errKey]}
-            rows={def.control === 'text' ? 1 : def.key === 'futureRequirements' ? 4 : 3}
+            rows={def.control === 'text' ? 1 : 4}
             placeholder={def.placeholder}
             disabled={!isOpen}
             onFocus={handleFocus}
-            onChange={(text, ranges) => {
-              updateScripts(errKey, ranges);
-              handleDemandFieldChange(idx, item.uiId, def.key, text);
-            }}
+            onChange={(text) => handleDemandFieldChange(idx, item.uiId, def.key, text)}
           />
           {errMsg ? (
             <p role="alert" className="itei-field__error">
@@ -2213,7 +2218,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       {isFocused ? (
         <span className="itei-guide-active-badge">当前对应示例</span>
       ) : null}
-      <span style={{ display: 'block' }}>{label}</span>
+      <span className="itei-guide-row-label">{label}</span>
     </>
   );
 
@@ -2330,18 +2335,16 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
               </table>
             ) : (
               <>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="itei-guide-tabs">
                   <Button
                     type={wholeGuideTab === 'primary' ? 'primary' : 'default'}
                     onClick={() => setWholeGuideTab('primary')}
-                    style={{ flex: 1 }}
                   >
                     整机示例
                   </Button>
                   <Button
                     type={wholeGuideTab === 'subform' ? 'primary' : 'default'}
                     onClick={() => setWholeGuideTab('subform')}
-                    style={{ flex: 1 }}
                   >
                     配套部件示例
                   </Button>
@@ -2488,14 +2491,14 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         return (
           <tr key={def.key}>
             <th scope="row">{def.label}</th>
-            <td style={{ color: 'var(--ink-muted)' }}>未填写</td>
+            <td className="itei-review-empty">未填写</td>
           </tr>
         );
       }
       return (
         <tr key={def.key}>
           <th scope="row">{def.label}</th>
-          <td>{scriptText(values[def.key], scripts[prefix + '.' + def.key])}</td>
+          <td>{values[def.key]}</td>
         </tr>
       );
     });
@@ -2512,9 +2515,9 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
           <th scope="row">{def.label}</th>
           <td>
             {val.length > 0 ? (
-              scriptText(item[def.key], scripts['demands.' + index + '.' + def.key])
+              item[def.key]
             ) : (
-              <span style={{ color: 'var(--ink-muted)' }}>未填写</span>
+              <span className="itei-review-empty">未填写</span>
             )}
           </td>
         </tr>
@@ -2827,12 +2830,14 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                     fieldErrors.phone ? ' itei-field--error' : ''
                   }`}
                 >
-                  <label htmlFor="field-phone" className="itei-field__label">
-                    <span className="itei-field__req" aria-hidden="true">
-                      *
-                    </span>
-                    联系电话
-                  </label>
+                  <div className="itei-field__label-row">
+                    <label htmlFor="field-phone" className="itei-field__label">
+                      <span className="itei-field__req" aria-hidden="true">
+                        *
+                      </span>
+                      联系电话
+                    </label>
+                  </div>
                   <input
                     id="field-phone"
                     type="tel"
@@ -2928,12 +2933,14 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                     fieldErrors.phone ? ' itei-field--error' : ''
                   }`}
                 >
-                  <label htmlFor="field-phone" className="itei-field__label">
-                    <span className="itei-field__req" aria-hidden="true">
-                      *
-                    </span>
-                    联系电话（11 位手机号）
-                  </label>
+                  <div className="itei-field__label-row">
+                    <label htmlFor="field-phone" className="itei-field__label">
+                      <span className="itei-field__req" aria-hidden="true">
+                        *
+                      </span>
+                      联系电话（11 位手机号）
+                    </label>
+                  </div>
                   <input
                     id="field-phone"
                     type="tel"
@@ -3003,7 +3010,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                         >
                           <div className="itei-subform-card__head">
                             <h3 className="itei-subform-card__title">
-                              {formatHospitalDemandCardTitle(item, idx, scripts['demands.' + idx + '.equipmentName'])}
+                              {formatHospitalDemandCardTitle(item, idx)}
                             </h3>
                             <div className="itei-subform-card__actions">
                               <button
@@ -3120,10 +3127,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                       </label>
                       {renderCharCounter(productName, MAX_PRODUCT_NAME_LENGTH)}
                     </div>
-                    <ScriptField
+                    <PlainTextControl
                       id="field-productName"
-                      label="产品名称"
-                      ranges={scripts.productName}
                       value={productName}
                       placeholder={
                         enterpriseType === 'part'
@@ -3138,8 +3143,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                           enterpriseType === 'whole' ? 'primary' : undefined,
                         )
                       }
-                      onChange={(text, ranges) => {
-                        updateScripts('productName', ranges);
+                      onChange={(text) => {
                         setProductName(text);
                         clearSingleFieldError('productName');
                         rotateIdempotencyKey();
@@ -3175,30 +3179,19 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                           </span>
                           产品类型
                         </span>
-                        <div
-                          id="field-productType"
-                          data-guide-control="true"
-                          tabIndex={-1}
-                          onFocus={() =>
-                            activateGuideField('productType', 'field-productType', 'primary')
-                          }
-                        >
-                          <Radio.Group
-                            value={productType || undefined}
-                            disabled={!isOpen}
-                            onChange={(e) => {
-                              setProductType(e.target.value as ProductType);
-                              clearSingleFieldError('productType');
-                              rotateIdempotencyKey();
-                            }}
-                          >
-                            {PRODUCT_TYPE_OPTIONS.map((opt) => (
-                              <Radio key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </Radio>
-                            ))}
-                          </Radio.Group>
-                        </div>
+                        {renderLabeledRadioOptions(
+                          'field-productType',
+                          'productType',
+                          PRODUCT_TYPE_OPTIONS,
+                          productType,
+                          (value) => {
+                            setProductType(value);
+                            clearSingleFieldError('productType');
+                            rotateIdempotencyKey();
+                          },
+                          () =>
+                            activateGuideField('productType', 'field-productType', 'primary'),
+                        )}
                         {fieldErrors.productType ? (
                           <p role="alert" className="itei-field__error">
                             {fieldErrors.productType}
@@ -3288,11 +3281,9 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                             MAX_SUPPORTING_MACHINE_LENGTH,
                           )}
                         </div>
-                        <ScriptField
+                        <PlainTextControl
                           id="field-supportingMachine"
-                          label="配套整机"
-                          ranges={scripts.supportingMachine}
-                          rows={2}
+                          rows={4}
                           value={supportingMachine}
                           placeholder="例：双C形臂血管造影X射线机、超高端256排螺旋CT（可填写整机名称、型号或整机企业）"
                           disabled={!isOpen}
@@ -3302,8 +3293,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                               'field-supportingMachine',
                             )
                           }
-                          onChange={(text, ranges) => {
-                            updateScripts('supportingMachine', ranges);
+                          onChange={(text) => {
                             setSupportingMachine(text);
                             clearSingleFieldError('supportingMachine');
                             rotateIdempotencyKey();
@@ -3347,7 +3337,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                             >
                               <div className="itei-subform-card__head">
                                 <h3 className="itei-subform-card__title">
-                                  {formatSubformCardTitle(sub, idx, scripts['subforms.' + idx + '.techItem'])}
+                                  {formatSubformCardTitle(sub, idx)}
                                 </h3>
                                 <div className="itei-subform-card__actions">
                                   <button
@@ -3519,8 +3509,8 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         </div>
       ) : (
         <div>
-          <p style={{ margin: '0 0 16px', color: 'var(--ink-muted)' }}>
-            请核对以下填报内容，确认无误后点击底部“确认提交”；提交后生成唯一回执凭证，不支持在线修改。
+          <p className="itei-review-hint">
+            请核对以下填报内容，确认无误后提交。提交后不可修改。
           </p>
 
           <section className="itei-review-group" aria-label="填报信息核对">
@@ -3604,7 +3594,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
               {demands.map((item, idx) => (
                 <div key={item.uiId}>
                   <div className="itei-review-subhead">
-                    {formatHospitalDemandCardTitle(item, idx, scripts['demands.' + idx + '.equipmentName'])}
+                    {formatHospitalDemandCardTitle(item, idx)}
                   </div>
                   <table className="itei-review-table">
                     <tbody>{renderHospitalDemandReviewRows(item, idx)}</tbody>
@@ -3630,7 +3620,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                   <tbody>
                     <tr>
                       <th scope="row">产品名称</th>
-                      <td>{scriptText(productName, scripts.productName)}</td>
+                      <td>{productName}</td>
                     </tr>
                     {enterpriseType === 'whole' ? (
                       <>
@@ -3648,7 +3638,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
                         </tr>
                         <tr>
                           <th scope="row">配套整机</th>
-                          <td>{scriptText(supportingMachine, scripts.supportingMachine)}</td>
+                          <td>{supportingMachine}</td>
                         </tr>
                         {renderTechnicalReviewRows(partFields, 'part')}
                       </>
@@ -3771,7 +3761,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         cancelText="取消"
         okButtonProps={{ danger: true }}
       >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>{switchModalSummary}</p>
+        <p className="itei-modal-copy">{switchModalSummary}</p>
       </Modal>
 
       {/* Non-Empty Subform Deletion Confirmation Modal */}
@@ -3788,7 +3778,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         cancelText="取消"
         okButtonProps={{ danger: true }}
       >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
+        <p className="itei-modal-copy">
           删除后将清除该配套部件已填写的所属环节与技术指标内容。
         </p>
       </Modal>
@@ -3807,7 +3797,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
         cancelText="取消"
         okButtonProps={{ danger: true }}
       >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
+        <p className="itei-modal-copy">
           删除后将清除该项攻关装备已填写的临床需求与功能性能要求内容。
         </p>
       </Modal>

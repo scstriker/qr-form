@@ -1,4 +1,3 @@
-import { scriptText } from '../components/ScriptText';
 import { adminApiBase } from './api';
 import React, { useState } from 'react';
 import { Button, Drawer, Popconfirm } from 'antd';
@@ -6,8 +5,6 @@ import type {
   AdminSubmissionRow,
   FormTemplate,
   HospitalDemandItem,
-  ScriptMap,
-  ScriptRange,
   SubmissionAttachmentItem,
   TechnicalFields,
 } from '../../shared/schema-types';
@@ -35,11 +32,11 @@ function formatAttachmentBytes(sizeBytes: number): string {
   return `${(sizeBytes / 1_000_000).toFixed(2)} MB`;
 }
 
-function renderTextValue(value: string | undefined | null, ranges?: ScriptRange[]): React.ReactNode {
+function renderTextValue(value: string | undefined | null): React.ReactNode {
   if (value === undefined || value === null || value.trim() === '') {
-    return <span style={{ color: 'var(--ink-muted)' }}>未填写</span>;
+    return <span className="itei-review-empty">未填写</span>;
   }
-  return scriptText(value, ranges);
+  return value;
 }
 
 function formatLegacyUnknownValue(raw: unknown): string {
@@ -65,20 +62,20 @@ function formatLegacyUnknownValue(raw: unknown): string {
   }
 }
 
-function renderTechnicalRows(tech: TechnicalFields, prefix: string, scripts?: ScriptMap): React.ReactNode {
+function renderTechnicalRows(tech: TechnicalFields): React.ReactNode {
   return TECHNICAL_FIELD_DEFS.map((def) => (
     <tr key={def.key}>
       <th scope="row">{def.label}</th>
-      <td>{renderTextValue(tech[def.key], scripts?.[prefix + '.' + def.key])}</td>
+      <td>{renderTextValue(tech[def.key])}</td>
     </tr>
   ));
 }
 
-function renderHospitalDemandRows(item: HospitalDemandItem, index: number, scripts?: ScriptMap): React.ReactNode {
+function renderHospitalDemandRows(item: HospitalDemandItem): React.ReactNode {
   return HOSPITAL_DEMAND_FIELD_DEFS.map((def) => (
     <tr key={def.key}>
       <th scope="row">{def.label}</th>
-      <td>{renderTextValue(item[def.key], scripts?.['demands.' + index + '.' + def.key])}</td>
+      <td>{renderTextValue(item[def.key])}</td>
     </tr>
   ));
 }
@@ -151,7 +148,6 @@ export function AnswerDrawer({
   onClose,
   onToggleStatus,
 }: AnswerDrawerProps): React.ReactElement {
-  const scripts = row && isMedicalSubmissionAnswers(row.answers) ? row.answers.scripts : undefined;
   const [toggling, setToggling] = useState(false);
   const isDeleted = row?.status === 'deleted';
 
@@ -304,11 +300,11 @@ export function AnswerDrawer({
                   <div key={`demand_${index}`} className="itei-review-group">
                     <div className="itei-review-group__head">
                       <h3 className="itei-review-group__title">
-                        攻关装备需求 {index + 1} · {scriptText(demand.equipmentName, scripts?.['demands.' + index + '.equipmentName'])}
+                        攻关装备需求 {index + 1} · {demand.equipmentName}
                       </h3>
                     </div>
                     <table className="itei-review-table">
-                      <tbody>{renderHospitalDemandRows(demand, index, scripts)}</tbody>
+                      <tbody>{renderHospitalDemandRows(demand)}</tbody>
                     </table>
                   </div>
                 ))}
@@ -352,7 +348,7 @@ export function AnswerDrawer({
                         <tbody>
                           <tr>
                             <th scope="row">产品名称</th>
-                            <td>{scriptText(row.answers.productName, scripts?.productName)}</td>
+                            <td>{row.answers.productName}</td>
                           </tr>
                           <tr>
                             <th scope="row">产品类型</th>
@@ -362,7 +358,7 @@ export function AnswerDrawer({
                             <th scope="row">所属环节</th>
                             <td>整机</td>
                           </tr>
-                          {renderTechnicalRows(row.answers.whole, 'whole', scripts)}
+                          {renderTechnicalRows(row.answers.whole)}
                         </tbody>
                       </table>
                     </div>
@@ -381,7 +377,7 @@ export function AnswerDrawer({
                                 <th scope="row">所属环节</th>
                                 <td>{sub.category}</td>
                               </tr>
-                              {renderTechnicalRows(sub, 'subforms.' + index, scripts)}
+                              {renderTechnicalRows(sub)}
                             </tbody>
                           </table>
                         </div>
@@ -412,7 +408,7 @@ export function AnswerDrawer({
                       <tbody>
                         <tr>
                           <th scope="row">产品名称</th>
-                          <td>{scriptText(row.answers.productName, scripts?.productName)}</td>
+                          <td>{row.answers.productName}</td>
                         </tr>
                         <tr>
                           <th scope="row">所属环节</th>
@@ -420,9 +416,9 @@ export function AnswerDrawer({
                         </tr>
                         <tr>
                           <th scope="row">配套整机</th>
-                          <td>{renderTextValue(row.answers.supportingMachine, scripts?.supportingMachine)}</td>
+                          <td>{renderTextValue(row.answers.supportingMachine)}</td>
                         </tr>
-                        {renderTechnicalRows(row.answers.part, 'part', scripts)}
+                        {renderTechnicalRows(row.answers.part)}
                       </tbody>
                     </table>
                   </div>

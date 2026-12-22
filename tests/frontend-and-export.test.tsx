@@ -238,9 +238,9 @@ describe('高端医疗装备产品征集：三步零持久化填报流、防误�
     expect(
       screen.getByRole('link', { name: '下载整机产品征集表' }).getAttribute('download'),
     ).toBe('整机产品征集表.pdf');
-    expect(
-      screen.getByRole('link', { name: '下载配套零部件征集表' }).getAttribute('download'),
-    ).toBe('配套零部件征集表.pdf');
+    expect(screen.queryByRole('link', { name: '下载配套零部件征集表' })).toBeNull();
+    expect(document.body.textContent).toContain('如需打印填写，可下载空白模板。');
+    expect(document.body.textContent).not.toContain('可先下载空白模板');
     const enterpriseInput = document.getElementById('field-enterprise') as HTMLInputElement;
     const contactInput = document.getElementById('field-contactName') as HTMLInputElement;
     const phoneInput = document.getElementById('field-phone') as HTMLInputElement;

@@ -165,18 +165,13 @@ describe('Batch 3-D: 高端医疗装备产品征集 全栈端到端闭环验收�
     );
   }
 
-  it('keeps Chinese and numeric script ranges through submission, storage and Excel export', async () => {
+  it('stores and exports business text as plain strings', async () => {
     const fields = buildTechBlock('传感器', '  P额定\r\n10-6 ', '参照', '国内', '2030', '2035');
     const response = await submitForm({
       templateVersion: MEDICAL_TEMPLATE_VERSION,
       enterpriseType: 'whole', enterprise: '企业甲', contactName: '王主任', phone: '13800138001',
       productName: '=CO2', productType: '创新产品', whole: fields,
       subforms: [{ category: '关键零部件', ...fields }],
-      scripts: {
-        productName: [[3, 4, 'sub']],
-        'whole.indicator': [[3, 5, 'sub'], [9, 11, 'sup']],
-        'subforms.0.techItem': [[1, 3, 'sup']],
-      },
     });
     expect(response.status).toBe(201);
     const list = await app.fetch(
@@ -184,11 +179,8 @@ describe('Batch 3-D: 高端医疗装备产品征集 全栈端到端闭环验收�
         headers: { 'Cf-Access-Jwt-Assertion': await harness.signAdminToken() },
       }), harness.env);
     const { items } = await list.json() as AdminSubmissionsListResponse;
-    expect(items[0].answers.scripts).toEqual({
-      productName: [[3, 4, 'sub']],
-      'whole.indicator': [[1, 3, 'sub'], [6, 8, 'sup']],
-      'subforms.0.techItem': [[1, 3, 'sup']],
-    });
+    expect(items[0].answers.scripts).toBeUndefined();
+    expect(items[0].answers.productName).toBe('=CO2');
     const bytes = await generateMedicalSideXlsxBytes('whole', items, ORIGIN);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(Uint8Array.from(bytes).buffer);
@@ -196,13 +188,8 @@ describe('Batch 3-D: 高端医疗装备产品征集 全栈端到端闭环验收�
     expect(sheet.getCell('G2').text).toBe("'=CO2");
     expect(sheet.getCell('G2').numFmt).toBe('@');
     expect(sheet.getCell('G2').value).toEqual(sheet.getCell('G3').value);
-    expect(sheet.getCell('K2').value).toEqual({ richText: [
-      { text: 'P' }, { text: '额定', font: { vertAlign: 'subscript' } },
-      { text: '\n10' }, { text: '-6', font: { vertAlign: 'superscript' } },
-    ] });
-    expect(sheet.getCell('J3').value).toEqual({ richText: [
-      { text: '传' }, { text: '感器', font: { vertAlign: 'superscript' } },
-    ] });
+    expect(sheet.getCell('K2').value).toBe('P额定\n10-6');
+    expect(sheet.getCell('J3').value).toBe('传感器');
     expect(sheet.getCell('K3').value).toBe('P额定\n10-6');
   });
 

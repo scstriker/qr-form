@@ -88,12 +88,6 @@ function wholeAnswers(): WholeSubmissionAnswers {
         evidence: '',
       },
     ],
-    scripts: {
-      'whole.indicator': [
-        [1, 3, 'sub'],
-        [9, 11, 'sup'],
-      ],
-    },
   };
 }
 
@@ -139,9 +133,6 @@ function hospitalAnswers(): HospitalSubmissionAnswers {
         willingToTrial: '愿意',
       },
     ],
-    scripts: {
-      'demands.0.futureRequirements': [[17, 19, 'sub']],
-    },
   };
 }
 
@@ -149,7 +140,6 @@ describe('PDF blank templates and filled submission rendering', () => {
   it('maps 2/1/1 blank downloads and original-table headers', () => {
     expect(blankTemplatesForSide('whole').map((item) => item.filename)).toEqual([
       '整机产品征集表.pdf',
-      '配套零部件征集表.pdf',
     ]);
     expect(blankTemplatesForSide('part').map((item) => item.filename)).toEqual([
       '零部件产品征集表.pdf',
@@ -163,13 +153,17 @@ describe('PDF blank templates and filled submission rendering', () => {
     expect(filledPdfFilename('F261221-TEST')).toBe('回执及填报表-F261221-TEST.pdf');
   });
 
-  it('generates four blank templates and three filled PDFs with Chinese text', async () => {
+  it('generates three blank templates and three filled PDFs with Chinese text', async () => {
     mkdirSync(SAMPLE_DIR, { recursive: true });
     mkdirSync(path.join(ROOT, 'public/templates'), { recursive: true });
 
+    const supportingBytes = await generateBlankTemplatePdf('whole-supporting', FONT);
+    expect(Buffer.from(supportingBytes.subarray(0, 5)).toString()).toBe('%PDF-');
+    expect(supportingBytes.byteLength).toBeGreaterThan(1000);
+    writeFileSync(path.join(SAMPLE_DIR, '配套零部件征集表.pdf'), supportingBytes);
+
     const blanks = [
       ['whole', '整机产品征集表.pdf'],
-      ['whole-supporting', '配套零部件征集表.pdf'],
       ['part', '零部件产品征集表.pdf'],
       ['hospital', '高端医疗装备需求调研表.pdf'],
     ] as const;
@@ -226,32 +220,19 @@ describe('PDF blank templates and filled submission rendering', () => {
     }
   }, 60_000);
 
-  it('paginates 60-line supportingMachine across portrait receipt and landscape info without truncation or margin overflow, and preserves scripts on productName & supportingMachine', async () => {
+  it('paginates 60-line supportingMachine across portrait receipt and landscape info without truncation or margin overflow', async () => {
     const models60 = Array.from({ length: 60 }, (_, idx) =>
       `M${String(idx + 1).padStart(2, '0')}`,
     );
-    // Replace M01 and M60 with script-annotated strings while keeping 60 lines <= 300 chars
     models60[0] = 'M01-10−6';
     models60[59] = 'M60-Gd2O2S';
     const supportingMachine = models60.join('\n');
     expect(supportingMachine.length).toBeLessThanOrEqual(300);
 
-    const m60Offset = supportingMachine.lastIndexOf('M60-Gd2O2S');
     const answers: PartSubmissionAnswers = {
       ...partAnswers(),
       productName: 'Gd2O2S闪烁体探测器',
       supportingMachine,
-      scripts: {
-        productName: [
-          [2, 3, 'sub'],
-          [4, 5, 'sub'],
-        ],
-        supportingMachine: [
-          [6, 8, 'sup'], // "−6" in "M01-10−6"
-          [m60Offset + 6, m60Offset + 7, 'sub'], // first "2" in "M60-Gd2O2S"
-          [m60Offset + 8, m60Offset + 9, 'sub'], // second "2" in "M60-Gd2O2S"
-        ],
-      },
     };
 
     const bytes = await generateFilledSubmissionPdf({
@@ -279,15 +260,13 @@ describe('PDF blank templates and filled submission rendering', () => {
     const portraitStream = streams.slice(0, portraitPages.length).join('\n');
     const landscapeStream = streams.slice(portraitPages.length).join('\n');
 
-    // Verify full runs for first model, middle model, final model M60, attachment row, and superscript run
-    const [firstRunHex, m36Hex, m60RunHex, zipRowHex, supMinus6Hex, prodPrefixHex] =
+    const [firstRunHex, m36Hex, m60RunHex, zipRowHex, prodPrefixHex] =
       await Promise.all([
-        encodePdfHexRun('配套整机：M01-10'),
+        encodePdfHexRun('配套整机：M01-10−6'),
         encodePdfHexRun('M36'),
-        encodePdfHexRun('M60-Gd'),
+        encodePdfHexRun('M60-Gd2O2S'),
         encodePdfHexRun('证明材料压缩包：六十型号配套证明.zip（12.3 KB）'),
-        encodePdfHexRun('−6'),
-        encodePdfHexRun('产品名称：Gd'),
+        encodePdfHexRun('产品名称：Gd2O2S闪烁体探测器'),
       ]);
 
     expect(portraitStream).toContain(prodPrefixHex);
@@ -295,18 +274,11 @@ describe('PDF blank templates and filled submission rendering', () => {
     expect(portraitStream).toContain(m36Hex);
     expect(portraitStream).toContain(m60RunHex);
     expect(portraitStream).toContain(zipRowHex);
-    expect(portraitStream).toContain(supMinus6Hex);
 
     expect(landscapeStream).toContain(firstRunHex);
     expect(landscapeStream).toContain(m36Hex);
     expect(landscapeStream).toContain(m60RunHex);
     expect(landscapeStream).toContain(zipRowHex);
-    expect(landscapeStream).toContain(supMinus6Hex);
-
-    // Verify scaled superscript/subscript font sizes appear on BOTH receipt (11 * 0.62 = 6.82)
-    // and landscape info block (9 * 0.62 = 5.58)
-    expect(portraitStream).toMatch(/\b6\.82\s+Tf\b/);
-    expect(landscapeStream).toMatch(/\b5\.58\s+Tf\b/);
 
     // Verify no text matrix (Tm) or rectangle (re) drops below bottom margin tolerance
     for (const stream of streams) {
@@ -325,10 +297,9 @@ describe('PDF blank templates and filled submission rendering', () => {
     }
   }, 60_000);
 
-  it('keeps the four blank templates on the baseline page counts 1/2/2/1', async () => {
+  it('keeps the three blank templates on the baseline page counts 3/2/1', async () => {
     const expected = [
-      ['整机产品征集表.pdf', 1],
-      ['配套零部件征集表.pdf', 2],
+      ['整机产品征集表.pdf', 3],
       ['零部件产品征集表.pdf', 2],
       ['高端医疗装备需求调研表.pdf', 1],
     ] as const;
@@ -480,58 +451,6 @@ describe('PDF blank templates and filled submission rendering', () => {
     }
   }, 60_000);
 
-  it('B2 keeps shifted productName/supportingMachine scripts off the fullwidth colon and preserves surrogate-adjacent marks', async () => {
-    const productName = 'A𠀀Z';
-    const supportingMachine = 'B𠀀Y';
-    const answers: PartSubmissionAnswers = {
-      ...partAnswers(),
-      productName,
-      supportingMachine,
-      scripts: {
-        productName: [
-          [0, 1, 'sup'],
-          [1, 3, 'sub'],
-          [3, 4, 'sub'],
-        ],
-        supportingMachine: [
-          [0, 1, 'sup'],
-          [1, 3, 'sub'],
-          [3, 4, 'sub'],
-        ],
-      },
-    };
-    const bytes = await generateFilledSubmissionPdf({
-      receipt: 'F261221-B2',
-      seq: 502,
-      submittedAt: 1_797_800_502,
-      answers,
-      attachment: null,
-      fontBytes: FONT,
-    });
-    const doc = await PDFDocument.load(bytes);
-    const streams = decodePageContentStreams(doc);
-    const portrait = streams
-      .filter((_, idx) => doc.getPages()[idx]!.getSize().height > doc.getPages()[idx]!.getSize().width)
-      .join('\n');
-    const landscape = streams
-      .filter((_, idx) => doc.getPages()[idx]!.getSize().width > doc.getPages()[idx]!.getSize().height)
-      .join('\n');
-
-    const hexBody = (encoded: string) => encoded.replace(/[<>]/g, '');
-    const productPrefix = hexBody(await encodePdfHexRun('产品名称：'));
-    const machinePrefix = hexBody(await encodePdfHexRun('配套整机：'));
-    const productFirst = hexBody(await encodePdfHexRun('A'));
-    const machineFirst = hexBody(await encodePdfHexRun('B'));
-    expect(portrait).toContain(productPrefix);
-    expect(portrait).toContain(machinePrefix);
-    expect(portrait).toContain(productFirst);
-    expect(portrait).toContain(machineFirst);
-    expect(portrait).toMatch(/\b6\.82\s+Tf\b/);
-    expect(landscape).toContain(machinePrefix);
-    expect(landscape).toMatch(/\b5\.58\s+Tf\b/);
-    expect(portrait.includes('7367') || landscape.includes('7367')).toBe(false);
-  }, 60_000);
-
   it('draws Unicode super/subscripts with real glyphs instead of missing-glyph 0000', async () => {
     const hexBody = (encoded: string) => encoded.replace(/[<>]/g, '');
     const glyphIds = (stream: string) =>
@@ -585,35 +504,5 @@ describe('PDF blank templates and filled submission rendering', () => {
     expect(landscape).toContain(hexBody(await encodePdfHexRun('10')));
     expect(portrait).toMatch(/\b6\.82\s+Tf\b/);
     expect(landscape).toMatch(/\b5\.58\s+Tf\b/);
-
-    const formatted = await generateFilledSubmissionPdf({
-      receipt: 'F261221-FORMATTED-SCRIPTS',
-      seq: 602,
-      submittedAt: 1_797_800_602,
-      answers: {
-        ...partAnswers(),
-        productName: 'CO2',
-        supportingMachine: '10−6',
-        scripts: {
-          productName: [[2, 3, 'sub']],
-          supportingMachine: [[2, 4, 'sup']],
-        },
-      },
-      attachment: null,
-      fontBytes: FONT,
-    });
-    const formattedDoc = await PDFDocument.load(formatted);
-    const formattedStreams = decodePageContentStreams(formattedDoc);
-    const formattedPortrait = formattedStreams
-      .filter((_, idx) => formattedDoc.getPages()[idx]!.getSize().height > formattedDoc.getPages()[idx]!.getSize().width)
-      .join('\n');
-    const formattedLandscape = formattedStreams
-      .filter((_, idx) => formattedDoc.getPages()[idx]!.getSize().width > formattedDoc.getPages()[idx]!.getSize().height)
-      .join('\n');
-    expect(glyphIds(formattedStreams.join('\n'))).not.toContain('0000');
-    expect(formattedPortrait).toMatch(/\b6\.82\s+Tf\b/);
-    expect(formattedLandscape).toMatch(/\b5\.58\s+Tf\b/);
-    expect(formattedPortrait).toContain(hexBody(await encodePdfHexRun('2')));
-    expect(formattedPortrait).toContain(hexBody(await encodePdfHexRun('−6')));
   }, 60_000);
 });

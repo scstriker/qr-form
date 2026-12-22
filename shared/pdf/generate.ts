@@ -7,8 +7,6 @@ import {
 } from 'pdf-lib';
 import type {
   MedicalSubmissionAnswers,
-  ScriptMap,
-  ScriptRange,
   TechnicalFields,
 } from '../schema-types';
 import { TECHNICAL_FIELD_DEFS } from '../template';
@@ -69,7 +67,6 @@ export interface FilledPdfInput {
 
 interface CellSpec {
   text: string;
-  scripts?: ScriptRange[];
   align?: 'left' | 'center';
 }
 
@@ -81,7 +78,6 @@ interface TableRowSpec {
 interface InfoLine {
   label: string;
   value: string;
-  scripts?: ScriptRange[];
 }
 
 interface DrawContext {
@@ -95,18 +91,6 @@ interface FlowCursor {
   openNextPage: () => { page: PDFPage; y: number };
 }
 
-function rangesOf(scripts: ScriptMap | undefined, path: string): ScriptRange[] | undefined {
-  return scripts?.[path];
-}
-
-function shiftRanges(
-  ranges: ScriptRange[] | undefined,
-  offset: number,
-): ScriptRange[] | undefined {
-  if (!ranges?.length || offset <= 0) return ranges;
-  return ranges.map(([start, end, kind]) => [start + offset, end + offset, kind]);
-}
-
 function layoutLabeledLine(
   line: InfoLine,
   font: PDFFont,
@@ -116,21 +100,16 @@ function layoutLabeledLine(
   const prefix = `${line.label}：`;
   return layoutScriptText(
     `${prefix}${line.value}`,
-    shiftRanges(line.scripts, prefix.length),
+    undefined,
     font,
     size,
     maxWidth,
   );
 }
 
-function techCells(
-  fields: TechnicalFields,
-  scripts: ScriptMap | undefined,
-  prefix: string,
-): CellSpec[] {
+function techCells(fields: TechnicalFields): CellSpec[] {
   return TECHNICAL_FIELD_DEFS.map((def) => ({
     text: fields[def.key] ?? '',
-    scripts: rangesOf(scripts, `${prefix}.${def.key}`),
   }));
 }
 
@@ -226,7 +205,7 @@ function layoutCell(
 ): LaidOutLine[] {
   return layoutScriptText(
     cell.text,
-    cell.scripts,
+    undefined,
     font,
     size,
     Math.max(8, width - CELL_PAD_X * 2),
@@ -578,7 +557,7 @@ function buildBlankRows(kind: BlankTemplateKind): {
   };
 }
 
-export async function generateBlankTemplatePdf(
+async function renderBlankTemplatePdf(
   kind: BlankTemplateKind,
   fontBytes: Uint8Array,
 ): Promise<Uint8Array> {
@@ -597,6 +576,35 @@ export async function generateBlankTemplatePdf(
   writer.finish();
   ctx.doc.setTitle(BLANK_TEMPLATES[kind].filename.replace(/\.pdf$/i, ''));
   return ctx.doc.save();
+}
+
+async function mergePdfDocuments(
+  parts: Uint8Array[],
+  title: string,
+): Promise<Uint8Array> {
+  const merged = await PDFDocument.create();
+  for (const bytes of parts) {
+    const source = await PDFDocument.load(bytes);
+    const pages = await merged.copyPages(source, source.getPageIndices());
+    for (const page of pages) merged.addPage(page);
+  }
+  merged.setTitle(title);
+  return merged.save();
+}
+
+export async function generateBlankTemplatePdf(
+  kind: BlankTemplateKind,
+  fontBytes: Uint8Array,
+): Promise<Uint8Array> {
+  if (kind === 'whole') {
+    const whole = await renderBlankTemplatePdf('whole', fontBytes);
+    const supporting = await renderBlankTemplatePdf('whole-supporting', fontBytes);
+    return mergePdfDocuments(
+      [whole, supporting],
+      BLANK_TEMPLATES.whole.filename.replace(/\.pdf$/i, ''),
+    );
+  }
+  return renderBlankTemplatePdf(kind, fontBytes);
 }
 
 function formatBytes(bytes: number): string {
@@ -660,14 +668,12 @@ async function drawReceiptHomepage(ctx: DrawContext, input: FilledPdfInput): Pro
       {
         label: '产品名称',
         value: answers.productName,
-        scripts: rangesOf(answers.scripts, 'productName'),
       },
     );
     if (answers.enterpriseType === 'part') {
       rows.push({
         label: '配套整机',
         value: answers.supportingMachine,
-        scripts: rangesOf(answers.scripts, 'supportingMachine'),
       });
     }
   }
@@ -718,7 +724,6 @@ function filledInfoLines(
       lines.push({
         label: '配套整机',
         value: answers.supportingMachine,
-        scripts: rangesOf(answers.scripts, 'supportingMachine'),
       });
     }
   }
@@ -747,20 +752,20 @@ function writeFilledForm(ctx: DrawContext, input: FilledPdfInput): void {
     writer.writeRow({
       cells: [
         { text: '1', align: 'center' },
-        { text: answers.productName, scripts: rangesOf(answers.scripts, 'productName') },
+        { text: answers.productName },
         { text: answers.productType },
         { text: '整机', align: 'center' },
-        ...techCells(answers.whole, answers.scripts, 'whole'),
+        ...techCells(answers.whole),
       ],
     });
     answers.subforms.forEach((sub, idx) => {
       writer.writeRow({
         cells: [
           { text: String(idx + 2), align: 'center' },
-          { text: answers.productName, scripts: rangesOf(answers.scripts, 'productName') },
+          { text: answers.productName },
           { text: answers.productType },
           { text: sub.category, align: 'center' },
-          ...techCells(sub, answers.scripts, `subforms.${idx}`),
+          ...techCells(sub),
         ],
       });
     });
@@ -780,9 +785,9 @@ function writeFilledForm(ctx: DrawContext, input: FilledPdfInput): void {
     writer.writeRow({
       cells: [
         { text: '1', align: 'center' },
-        { text: answers.productName, scripts: rangesOf(answers.scripts, 'productName') },
+        { text: answers.productName },
         { text: answers.category, align: 'center' },
-        ...techCells(answers.part, answers.scripts, 'part'),
+        ...techCells(answers.part),
       ],
     });
     writer.finish();
@@ -806,27 +811,12 @@ function writeFilledForm(ctx: DrawContext, input: FilledPdfInput): void {
         { text: answers.expertName },
         { text: answers.title },
         { text: answers.phone },
-        {
-          text: item.equipmentName,
-          scripts: rangesOf(answers.scripts, `demands.${idx}.equipmentName`),
-        },
-        {
-          text: item.targetDisease,
-          scripts: rangesOf(answers.scripts, `demands.${idx}.targetDisease`),
-        },
+        { text: item.equipmentName },
+        { text: item.targetDisease },
         { text: item.currentOrigin },
-        {
-          text: item.brandAndYear,
-          scripts: rangesOf(answers.scripts, `demands.${idx}.brandAndYear`),
-        },
-        {
-          text: item.existingProblems,
-          scripts: rangesOf(answers.scripts, `demands.${idx}.existingProblems`),
-        },
-        {
-          text: item.futureRequirements,
-          scripts: rangesOf(answers.scripts, `demands.${idx}.futureRequirements`),
-        },
+        { text: item.brandAndYear },
+        { text: item.existingProblems },
+        { text: item.futureRequirements },
         { text: item.willingToTrial },
       ],
     });

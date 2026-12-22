@@ -325,6 +325,10 @@ describe('Batch 2 (TDD): 单行三主体入口、?side 折叠直达、左右双�
       fireEvent.click(screen.getByRole('button', { name: /下\s*一\s*步/ }));
     });
 
+    expect(screen.queryByRole('button', { name: /上标/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /下标/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '清除上下标' })).toBeNull();
+
     // 无遮罩弹窗，直接呈现常驻 aside
     expect(document.querySelector('.ant-modal')).toBeNull();
     const guideAside = screen.getByRole('complementary', { name: '填写参考示例' });
@@ -393,6 +397,9 @@ describe('Batch 2 (TDD): 单行三主体入口、?side 折叠直达、左右双�
 
     // 单项也固定展示“攻关装备 1”卡片头，7 项字段原文逐字一致
     expect(screen.getByText('攻关装备 1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /上标/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /下标/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '清除上下标' })).toBeNull();
     const expectedLabels = [
       '您认为哪些高端医疗装备还需要攻关',
       '解决何种重大疾病？',
@@ -472,7 +479,12 @@ describe('Batch 2 (TDD): 单行三主体入口、?side 折叠直达、左右双�
     expect(screen.getByRole('button', { name: '选择 ZIP 压缩包' })).toBeTruthy();
     expect(document.body.textContent).toContain('选填，限 1 个 .zip 文件，最大 10 MB');
     expect(screen.getByRole('link', { name: '下载整机产品征集表' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: '下载配套零部件征集表' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '下载配套零部件征集表' })).toBeNull();
+    expect(document.body.textContent).toContain('如需打印填写，可下载空白模板。');
+    expect(document.body.textContent).not.toContain('可先下载空白模板');
+    expect(screen.queryByRole('button', { name: /上标/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /下标/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '清除上下标' })).toBeNull();
 
     // 超长粘贴 305 字到 techItem (上限 300) 不被浏览器 maxLength 静默截断，显示超限计数并触发明确报错
     const overText = '超'.repeat(305);
@@ -981,5 +993,48 @@ describe('Batch 4 (TDD): 管理后台去卡片化工作台、零横向滚动 7 �
       expect(savedBodies).toHaveLength(1);
     });
     expect((savedBodies[0] as { closesAt: number }).closesAt).toBe(1_798_732_740);
+  });
+
+  it('企业与医院填报页共用同一套字段间距、核对表字号与行距', () => {
+    const appCss = readRepoFile('src/styles/app.css');
+    expect(appCss).toMatch(/\.itei-form-section\s*\{[\s\S]*?gap:\s*var\(--space-5\)/);
+    expect(appCss).toMatch(/\.itei-subform-card__body\s*\{[\s\S]*?gap:\s*var\(--space-5\)/);
+    expect(appCss).toMatch(
+      /\.itei-review-table th,[\s\S]*?width:\s*384px;[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-guide-table th\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(/\.itei-review-hint\s*\{[\s\S]*?font-size:\s*var\(--text-base\)/);
+    expect(appCss).toMatch(
+      /\.itei-field > input:not\(\[type="checkbox"\]\)[\s\S]*?height:\s*var\(--control-height\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-container--form \.ant-btn\s*\{[\s\S]*?height:\s*var\(--control-height\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-subform-card__actions button,[\s\S]*?height:\s*var\(--control-height\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-link-btn\s*\{[\s\S]*?min-height:\s*var\(--control-height\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-field__note\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-guide-active-badge\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-char-counter\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-zip-upload__file-meta\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-guide-aside__caption\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
+    expect(appCss).toMatch(
+      /\.itei-zip-upload__hint\s*\{[\s\S]*?font-size:\s*var\(--text-base\);[\s\S]*?line-height:\s*var\(--leading-base\)/,
+    );
   });
 });

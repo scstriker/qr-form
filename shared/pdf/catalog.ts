@@ -82,9 +82,7 @@ export const BLANK_TEMPLATES: Record<BlankTemplateKind, BlankTemplateSpec> = {
 export function blankTemplatesForSide(
   side: EnterpriseType | '',
 ): BlankTemplateSpec[] {
-  if (side === 'whole') {
-    return [BLANK_TEMPLATES.whole, BLANK_TEMPLATES['whole-supporting']];
-  }
+  if (side === 'whole') return [BLANK_TEMPLATES.whole];
   if (side === 'part') return [BLANK_TEMPLATES.part];
   if (side === 'hospital') return [BLANK_TEMPLATES.hospital];
   return [];

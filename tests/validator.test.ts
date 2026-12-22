@@ -536,38 +536,15 @@ describe('Batch 1-A: 整机侧与部件侧全量同构校验 (validateSubmission
 });
 
 describe('business text formatting', () => {
-  it.each([
-    { phone: [[0, 1, 'sup']] },
-    { 'subforms.1.techItem': [[0, 1, 'sup']] },
-    { 'whole.indicator': [[0, 2, 'sup'], [1, 3, 'sub']] },
-    { 'whole.indicator': [[0, 2, 'bold']] },
-    { 'whole.indicator': [[-1, 1, 'sup']] },
-    { 'whole.indicator': [[0, 999, 'sup']] },
-    { productName: [[0, 1, 'sup']] }, // cannot split a surrogate pair
-  ])('rejects invalid ranges %j', (scripts) => {
+  it('rejects scripts as an unknown submission field', () => {
     const payload = makeValidWholePayload();
-    const answers = { ...payload.answers, productName: '\u{1D70B}射线', subforms: payload.answers.subforms.slice(0, 1), scripts };
+    const answers = {
+      ...payload.answers,
+      productName: 'P额定',
+      scripts: { productName: [[1, 3, 'sub']] },
+    };
     const result = validateSubmissionPayload(FORM_TEMPLATE, { ...payload, answers });
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.fieldErrors._form).toContain('上下标');
-  });
-
-  it('maps marks through hospital whitespace normalization and remains stable on server validation', () => {
-    const answers = {
-      enterpriseType: 'hospital', hospitalName: '医院', department: '科室', expertName: '姓名',
-      title: '职称', phone: '13800138001',
-      demands: [{
-        equipmentName: '  CT   P额定 ', targetDisease: '疾病', currentOrigin: '暂未配置',
-        brandAndYear: '', existingProblems: '', futureRequirements: ' 10-6 ', willingToTrial: '愿意',
-      }],
-      scripts: { 'demands.0.equipmentName': [[8, 10, 'sub']], 'demands.0.futureRequirements': [[3, 5, 'sup']] },
-    };
-    const result = validateSubmissionPayload(FORM_TEMPLATE, { answers, files: [] });
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.data.answers.scripts).toEqual({
-      'demands.0.equipmentName': [[4, 6, 'sub']], 'demands.0.futureRequirements': [[2, 4, 'sup']],
-    });
-    expect(validateSubmissionPayload(FORM_TEMPLATE, result.data)).toEqual(result);
+    if (!result.success) expect(result.fieldErrors.scripts).toContain('scripts');
   });
 });

@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BLANK_TEMPLATES, type BlankTemplateKind } from '../shared/pdf/catalog';
+import { blankTemplatesForSide } from '../shared/pdf/catalog';
 import { generateBlankTemplatePdf } from '../shared/pdf/generate';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -11,10 +11,20 @@ const fontBytes = new Uint8Array(
 const outDir = path.join(root, 'public/templates');
 mkdirSync(outDir, { recursive: true });
 
-const kinds = Object.keys(BLANK_TEMPLATES) as BlankTemplateKind[];
-for (const kind of kinds) {
-  const bytes = await generateBlankTemplatePdf(kind, fontBytes);
-  const dest = path.join(outDir, BLANK_TEMPLATES[kind].filename);
+const downloads = [
+  ...blankTemplatesForSide('whole'),
+  ...blankTemplatesForSide('part'),
+  ...blankTemplatesForSide('hospital'),
+];
+for (const item of downloads) {
+  const bytes = await generateBlankTemplatePdf(item.kind, fontBytes);
+  const dest = path.join(outDir, item.filename);
   writeFileSync(dest, bytes);
   console.log(`wrote ${dest} (${bytes.byteLength} bytes)`);
+}
+
+const obsoleteSupporting = path.join(outDir, '配套零部件征集表.pdf');
+if (existsSync(obsoleteSupporting)) {
+  unlinkSync(obsoleteSupporting);
+  console.log(`removed ${obsoleteSupporting}`);
 }

@@ -65,7 +65,7 @@ describe('D frontend/backend script contract', () => {
     harness.cleanup();
   });
 
-  it('D persists pasted scripts through submit, receipt PDF, Excel rich text, and AnswerDrawer', async () => {
+  it('D stores plain business text through submit, receipt PDF, Excel, and AnswerDrawer', async () => {
     const answers: PartSubmissionAnswers = {
       templateVersion: MEDICAL_TEMPLATE_VERSION,
       enterpriseType: 'part',
@@ -83,13 +83,6 @@ describe('D frontend/backend script contract', () => {
         goal2030: '目标2030',
         goal2035: '目标2035',
         evidence: '',
-      },
-      scripts: {
-        productName: [[3, 4, 'sup']],
-        supportingMachine: [
-          [1, 3, 'sub'],
-          [6, 8, 'sup'],
-        ],
       },
     };
 
@@ -113,7 +106,9 @@ describe('D frontend/backend script contract', () => {
       .first<{ answers_json: string }>();
     expect(stored?.answers_json).toBeTruthy();
     const persisted = JSON.parse(stored!.answers_json) as PartSubmissionAnswers;
-    expect(persisted.scripts).toEqual(answers.scripts);
+    expect(persisted.productName).toBe('A B2');
+    expect(persisted.supportingMachine).toBe('P额定=10−6');
+    expect(persisted).not.toHaveProperty('scripts');
 
     const pdfBytes = await generateFilledSubmissionPdf({
       receipt: receipt.receipt,
@@ -132,7 +127,6 @@ describe('D frontend/backend script contract', () => {
     const machinePrefixHex = String(font.encodeText('配套整机：')).replace(/[<>]/g, '');
     expect(stream).toContain(productPrefixHex);
     expect(stream).toContain(machinePrefixHex);
-    expect(stream).toMatch(/\b6\.82\s+Tf\b/);
 
     const row: AdminSubmissionRow = {
       seq: receipt.seq,
@@ -154,16 +148,12 @@ describe('D frontend/backend script contract', () => {
       xlsx.buffer.slice(xlsx.byteOffset, xlsx.byteOffset + xlsx.byteLength) as ArrayBuffer,
     );
     const sheet = wb.getWorksheet('数据汇总')!;
-    const productCell = sheet.getRow(2).getCell(7).value as {
-      richText?: Array<{ text: string; font?: { vertAlign?: string } }>;
-    };
-    expect(productCell.richText?.some((run) => run.text === '2' && run.font?.vertAlign === 'superscript')).toBe(
-      true,
-    );
+    expect(sheet.getRow(2).getCell(7).value).toBe('A B2');
 
     render(<AnswerDrawer open row={row} onClose={() => undefined} />);
-    expect(document.querySelector('sup')?.textContent).toBe('2');
+    expect(document.body.textContent).toContain('A B2');
     expect(document.body.textContent).toContain('P额定=10−6');
-    expect(document.querySelector('sub')?.textContent).toBe('额定');
+    expect(document.querySelector('sup')).toBeNull();
+    expect(document.querySelector('sub')).toBeNull();
   });
 });

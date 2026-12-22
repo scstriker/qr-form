@@ -1,4 +1,3 @@
-import { scriptText } from '../components/ScriptText';
 import { adminApiBase, ACCESS_API, SESSION_API } from './api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Popconfirm, Popover, Radio, Space, Table } from 'antd';
@@ -775,10 +774,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
                 style={{ fontWeight: 'var(--font-bold)' }}
                 title={info.primary === '—' ? undefined : info.primary}
               >
-                {scriptText(info.primary, isMedicalSubmissionAnswers(row.answers)
-                  ? row.answers.scripts?.[row.answers.enterpriseType === 'hospital'
-                    ? 'demands.0.equipmentName' : 'productName']
-                  : undefined)}
+                {info.primary}
               </div>
               {info.secondary ? (
                 <div className="itei-table-cell-sub tabular-nums">
@@ -974,7 +970,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
     ? isCollectingOpen
       ? '收集中'
       : '已暂停'
-    : '收集设置';
+    : '收集设置与二维码';
 
   const headerActions =
     authState === 'unauthenticated' || authState === 'forbidden' ? undefined : (
@@ -993,7 +989,11 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
             }
             aria-hidden="true"
           />
-          <span>{collectingLabel} · 收集设置与二维码</span>
+          <span>
+            {overview
+              ? `${collectingLabel} · 收集设置与二维码`
+              : collectingLabel}
+          </span>
         </button>
         <Popover
           open={quotaPopoverOpen}
@@ -1123,7 +1123,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
           </section>
         </div>
       ) : authState === 'forbidden' || authError ? (
-        <div className="itei-notice-bar itei-notice-bar--error" role="alert">
+        <div className="itei-notice-bar itei-notice-bar--error itei-admin-auth-alert" role="alert">
           <div>
             <div>{authError || '错误：当前账号无管理后台访问权限'}</div>
             <div className="itei-admin-forbidden-actions">
@@ -1188,12 +1188,12 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
 
               <Input.Search
                 allowClear
+                className="itei-admin-search"
                 placeholder="搜索单位、科室、产品或回执号"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onSearch={(val) => setAppliedQuery(val.trim())}
                 onClear={() => setAppliedQuery('')}
-                style={{ width: 296 }}
               />
             </div>
 

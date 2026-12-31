@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "generate:templates": "vite-node scripts/generate-blank-pdfs.ts",
-    "build": "tsc --noEmit && vite-node scripts/generate-blank-pdfs.ts && vite build",
+    "build": "tsc --noEmit && vite-node scripts/generate-blank-pdfs.ts && vite build && node scripts/check-receipt-build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

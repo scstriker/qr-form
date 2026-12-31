@@ -3510,7 +3510,7 @@ export const FillPage: React.FC<FillPageProps> = ({ slug }) => {
       ) : (
         <div>
           <p className="itei-review-hint">
-            请核对以下填报内容，确认无误后提交。提交后不可修改。
+            表单尚未提交。请核对内容，在页面底部点击“确认提交”，并保存回执号。提交后不可修改。
           </p>
 
           <section className="itei-review-group" aria-label="填报信息核对">

@@ -606,7 +606,7 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
         statusLabel = '服务端校验中…';
         break;
       case 'done':
-        statusLabel = '已上传';
+        statusLabel = '附件已上传，表单尚未提交';
         break;
       case 'error':
         statusLabel = '上传未通过';
@@ -669,6 +669,9 @@ export const ZipFileUpload: React.FC<ZipFileUploadProps> = ({
               <span>{formatByteSize(item.sizeBytes)}</span>
               {' · '}
               <span>{statusLabel}</span>
+              {item.status === 'done' && (
+                <div><strong>请点击下方“核对信息”，再点“确认提交”。收到回执号才算提交成功。</strong></div>
+              )}
             </div>
 
             {(item.status === 'uploading' || item.status === 'verifying') && (

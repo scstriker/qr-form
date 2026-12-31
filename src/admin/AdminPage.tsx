@@ -195,6 +195,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
   const [exportingHospital, setExportingHospital] = useState<boolean>(false);
   const [exportingZip, setExportingZip] = useState<boolean>(false);
   const [cleaningOrphans, setCleaningOrphans] = useState<boolean>(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const requestSeqRef = useRef<number>(0);
 
@@ -225,9 +226,10 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
       targetStatus: SubmissionStatus,
       targetQuery: string,
       targetEnterpriseType: EnterpriseTypeFilter,
+      signal?: AbortSignal,
     ) => {
       const token = ++requestSeqRef.current;
-      setLoading(true);
+      if (!signal) setLoading(true);
       setAuthError(null);
 
       try {
@@ -246,13 +248,14 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
         }
 
         const [ovRes, listRes] = await Promise.all([
-          fetch(`${adminApiBase()}/overview`, { credentials: 'same-origin' }),
+          fetch(`${adminApiBase()}/overview`, { credentials: 'same-origin', signal }),
           fetch(`${adminApiBase()}/submissions?${params.toString()}`, {
             credentials: 'same-origin',
+            signal,
           }),
         ]);
 
-        if (token !== requestSeqRef.current) return;
+        if (signal?.aborted || token !== requestSeqRef.current) return;
 
         if (ovRes.status === 401 || listRes.status === 401) {
           const authFailedRes = ovRes.status === 401 ? ovRes : listRes;
@@ -316,7 +319,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
         const ovData = (await ovRes.json()) as AdminOverviewResponse;
         const listData = (await listRes.json()) as AdminSubmissionsListResponse;
 
-        if (token !== requestSeqRef.current) return;
+        if (signal?.aborted || token !== requestSeqRef.current) return;
 
         setAuthState('authenticated');
         setLoginError(null);
@@ -333,7 +336,7 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
         );
         setSelectedSeqs([]);
       } catch {
-        if (token === requestSeqRef.current) {
+        if (!signal?.aborted && token === requestSeqRef.current) {
           setStatusNotice('错误：网络连接异常，无法访问管理后台接口');
         }
       } finally {
@@ -349,6 +352,28 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
     if (waitForPassword.current) return;
     void loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType);
   }, [appliedQuery, enterpriseType, loadOverviewAndFirstPage, viewStatus]);
+
+  // Refresh only an idle first page. Preserve selection, dialogs and pagination snapshots.
+  const pauseRefresh = authState !== 'authenticated' || loading || loadingMore ||
+    rows.length > PAGE_LIMIT || selectedSeqs.length > 0 || !!drawerRow ||
+    publishOpen || confirmingDelete || loggingOut;
+  useEffect(() => {
+    if (pauseRefresh) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (!document.hidden) {
+        void loadOverviewAndFirstPage(viewStatus, appliedQuery, enterpriseType, controller.signal);
+      }
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      // Ignore an in-flight background response if the admin started interacting.
+      controller.abort();
+    };
+  }, [pauseRefresh, viewStatus, appliedQuery, enterpriseType, loadOverviewAndFirstPage]);
 
   useEffect(() => {
     // A restored page must re-check both sessions before showing cached records.
@@ -516,14 +541,15 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
   };
 
   const handleBulkStatusChange = useCallback(
-    async (seqs: number[], nextStatus: SubmissionStatus) => {
+    async (seqs: number[], nextStatus: SubmissionStatus | 'purge') => {
       if (seqs.length === 0) return;
+      const purge = nextStatus === 'purge';
       try {
-        const res = await fetch(`${adminApiBase()}/submissions/status`, {
+        const res = await fetch(`${adminApiBase()}/submissions/${purge ? 'purge' : 'status'}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ seqs, status: nextStatus }),
+          body: JSON.stringify(purge ? { seqs } : { seqs, status: nextStatus }),
         });
 
         if (res.status === 401) {
@@ -537,11 +563,11 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
           return;
         }
 
-        setStatusNotice(
-          nextStatus === 'deleted'
-            ? `已将 ${seqs.length} 条记录移入回收站`
-            : `已恢复 ${seqs.length} 条记录`,
-        );
+        const result = await res.json();
+        const count = purge ? result.removedCount : result.updatedCount;
+        const action = purge ? '彻底删除' : nextStatus === 'deleted' ? '移入回收站' : '恢复';
+        setStatusNotice(`已${action} ${count} 条记录` +
+          (result.pendingFiles ? '，部分附件将在下次定时清理时重试' : ''));
         if (drawerRow && seqs.includes(drawerRow.seq)) {
           setDrawerRow(null);
         }
@@ -841,9 +867,9 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
       {
         title: '操作',
         key: 'actions',
-        width: viewStatus === 'deleted' ? 156 : 108,
+        width: viewStatus === 'deleted' ? 244 : 164,
         render: (_: unknown, row: AdminSubmissionRow) => (
-          <Space size={12}>
+          <Space size={8} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               className="itei-link-btn"
@@ -866,6 +892,20 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
                 恢复
               </button>
             ) : null}
+            <Popconfirm
+              title={row.status === 'deleted'
+                ? `彻底删除第 ${row.seq} 条记录及其独有附件？此操作无法撤销。`
+                : `将第 ${row.seq} 条记录移入回收站？`}
+              okText={row.status === 'deleted' ? '彻底删除' : '移入回收站'}
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onOpenChange={setConfirmingDelete}
+              onConfirm={() => handleBulkStatusChange([row.seq], row.status === 'deleted' ? 'purge' : 'deleted')}
+            >
+              <button type="button" className="itei-link-btn" style={{ color: 'var(--danger)' }}>
+                {row.status === 'deleted' ? '彻底删除' : '删除'}
+              </button>
+            </Popconfirm>
           </Space>
         ),
       },
@@ -916,8 +956,15 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
             color: 'var(--ink-muted)',
           }}
         >
-          新上传单份上限 10 MB（.zip），项目总配额 5 GB；历史已绑定大附件仍可下载。超 24 小时未提交的临时文件可清理
+          单份 ZIP 上限 10 MB，总配额 5 GB。附件上传后超过 24 小时仍未随表单提交，系统会定时清理。
         </div>
+        {!!overview?.pendingUploadCount && (
+          <div role="status">
+            已上传但尚未随表单提交的附件有 {overview.pendingUploadCount} 份
+            {overview.latestPendingUploadAt && `，最近上传于 ${formatBeijingTime(overview.latestPendingUploadAt)}`}。
+            替换或移除的附件也会计入，不能据此判断漏交人数。
+          </div>
+        )}
       </div>
 
       <div>
@@ -1221,6 +1268,18 @@ export function AdminPage({ passwordLogin = false }: { passwordLogin?: boolean }
                 >
                   恢复（已选 {selectedSeqs.length} 条）
                 </Button>
+              )}
+
+              {viewStatus === 'deleted' && selectedSeqs.length > 0 && (
+                <Popconfirm
+                  title={`彻底删除已选 ${selectedSeqs.length} 条记录及其独有附件？此操作无法撤销。`}
+                  okText="彻底删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => handleBulkStatusChange(selectedSeqs, 'purge')}
+                >
+                  <Button danger>彻底删除（已选 {selectedSeqs.length} 条）</Button>
+                </Popconfirm>
               )}
 
               <Dropdown

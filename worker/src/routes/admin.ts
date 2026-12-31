@@ -25,6 +25,8 @@ interface FilesAggregateDbRow {
   used_bytes: number;
   reserved_bytes: number;
   orphan_count: number;
+  pending_count: number;
+  pending_latest: number | null;
 }
 
 interface SubmissionDbRow {
@@ -84,6 +86,8 @@ const bulkStatusSchema = z.object({
   seqs: z.array(z.number().int().positive()).min(1).max(1000),
   status: z.enum(['active', 'deleted']),
 });
+
+const purgeSchema = bulkStatusSchema.pick({ seqs: true }).strict();
 
 function buildAsciiFallbackFilename(originalName: string): string {
   const ascii = originalName
@@ -169,6 +173,13 @@ export async function cleanupOrphanFiles(
     .all<LockedDeletingFileDbRow>();
 
   const lockedItems = lockedRes.results ?? [];
+  return deleteLockedFiles(env, lockedItems);
+}
+
+async function deleteLockedFiles(
+  env: Env,
+  lockedItems: LockedDeletingFileDbRow[],
+): Promise<CleanupOrphanFilesResult> {
   if (lockedItems.length === 0) {
     return { deletedCount: 0, freedBytes: 0, failedCount: 0 };
   }
@@ -241,7 +252,14 @@ export function createAdminRoutes(): Hono<{
         `SELECT COUNT(*) AS cnt FROM submissions WHERE status = 'deleted'`,
       ).first<{ cnt: number }>(),
       c.env.DB.prepare(
-        `SELECT
+        `WITH inventory AS (
+           SELECT *, status = 'ready' AND NOT EXISTS (
+             SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
+           ) AS pending FROM files
+         )
+         SELECT
+           COUNT(*) FILTER (WHERE pending) AS pending_count,
+           MAX(uploaded_at) FILTER (WHERE pending) AS pending_latest,
            COALESCE(SUM(CASE WHEN status = 'ready' THEN size_bytes ELSE 0 END), 0) AS used_bytes,
            COALESCE(SUM(CASE WHEN status IN ('uploading', 'deleting') THEN size_bytes ELSE 0 END), 0) AS reserved_bytes,
            COALESCE(
@@ -249,20 +267,14 @@ export function createAdminRoutes(): Hono<{
                CASE
                  WHEN status = 'deleting'
                    OR (status = 'uploading' AND expires_at IS NOT NULL AND expires_at < ?1)
-                   OR (
-                     status = 'ready'
-                     AND uploaded_at < ?2
-                     AND NOT EXISTS (
-                       SELECT 1 FROM submission_files sf WHERE sf.file_id = files.file_id
-                     )
-                   )
+                   OR (pending AND uploaded_at < ?2)
                  THEN 1
                  ELSE 0
                END
              ),
              0
            ) AS orphan_count
-         FROM files`,
+         FROM inventory`,
       )
         .bind(nowSec, orphanCutoffSec)
         .first<FilesAggregateDbRow>(),
@@ -293,6 +305,8 @@ export function createAdminRoutes(): Hono<{
       reservedBytes,
       remainingBytes,
       orphanCandidateCount: Number(filesAggRow?.orphan_count ?? 0),
+      pendingUploadCount: Number(filesAggRow?.pending_count ?? 0),
+      latestPendingUploadAt: filesAggRow?.pending_latest ?? null,
       adminEmail: c.get('adminEmail') ?? null,
       authMode: c.get('adminAuthMode') ?? 'access',
       config: {
@@ -571,6 +585,35 @@ export function createAdminRoutes(): Hono<{
       },
       200,
     );
+  });
+
+  router.post('/submissions/purge', async (c) => {
+    const parsed = purgeSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ code: 'INVALID_PURGE', error: '错误：请选择要彻底删除的回收站记录' }, 400);
+    }
+
+    // Lock only files whose last references disappear in this same transaction.
+    // A restored submission, shared file or unrelated pending upload must survive.
+    const seqs = JSON.stringify(parsed.data.seqs);
+    const targets = `SELECT seq FROM submissions
+                     WHERE status = 'deleted' AND seq IN (SELECT value FROM json_each(?1))`;
+    const [locked, , removed] = await c.env.DB.batch<LockedDeletingFileDbRow>([
+      c.env.DB.prepare(
+        `UPDATE files SET status = 'deleting'
+         WHERE file_id IN (SELECT file_id FROM submission_files WHERE submission_seq IN (${targets}))
+           AND NOT EXISTS (
+             SELECT 1 FROM submission_files sf
+             WHERE sf.file_id = files.file_id AND sf.submission_seq NOT IN (${targets})
+           )
+         RETURNING file_id, r2_key, size_bytes`,
+      ).bind(seqs),
+      c.env.DB.prepare(`DELETE FROM submission_files WHERE submission_seq IN (${targets})`).bind(seqs),
+      c.env.DB.prepare(`DELETE FROM submissions WHERE seq IN (${targets})`).bind(seqs),
+    ]);
+    // The hourly cleanup retries any R2 deletions interrupted after the D1 commit.
+    const cleanup = await deleteLockedFiles(c.env, locked!.results);
+    return c.json({ removedCount: removed!.meta.changes, pendingFiles: cleanup.failedCount });
   });
 
   router.get('/files/:fileId', async (c) => {

@@ -313,6 +313,8 @@ export interface AdminOverviewResponse {
   /** Math.max(0, quotaLimitBytes - (usedBytes + reservedBytes)) */
   remainingBytes: number;
   orphanCandidateCount: number;
+  pendingUploadCount?: number;
+  latestPendingUploadAt?: number | null;
   config: AdminCollectionConfig;
   adminEmail?: string | null;
   authMode?: 'session' | 'access';

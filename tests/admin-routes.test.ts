@@ -296,6 +296,8 @@ describe('Batch 2-B: Admin 5GB Quota Metrics, Pre-Pagination Type Filter, 24h At
     expect(overview.totalFileBytes).toBe(expectedTotal);
     expect(overview.remainingBytes).toBe(5_000_000_000 - expectedTotal);
     expect(overview.orphanCandidateCount).toBe(3);
+    expect(overview.pendingUploadCount).toBe(2);
+    expect(overview.latestPendingUploadAt).toBe(nowSec - 86_400);
     expect(overview.config.slug).toBe(FORM_TEMPLATE.defaultSlug);
 
     // PATCH /config updates title/notice/isOpen/closesAt cleanly
@@ -317,6 +319,41 @@ describe('Batch 2-B: Admin 5GB Quota Metrics, Pre-Pagination Type Filter, 24h At
     expect(patchRes.status).toBe(200);
     const updatedCfg = (await patchRes.json()) as AdminCollectionConfig;
     expect(updatedCfg.notice).toBe('请上传单个 50MB 以内 ZIP 证明压缩包');
+  });
+
+  it('purges only selected trash, preserves shared and unsubmitted files, and retries R2 failures', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const shared = await seedFile({ uploadedAt: now });
+    const pending = await seedFile({ uploadedAt: now });
+    const own = await seedFile({ uploadedAt: now });
+    const flaky = await seedFile({ uploadedAt: now });
+    const base = { answers: { enterprise: '测试' }, submittedAt: now };
+    const active = await seedSubmission({ ...base, fileIds: [shared.fileId] });
+    const trash = await seedSubmission({
+      ...base, status: 'deleted', fileIds: [shared.fileId, own.fileId, flaky.fileId],
+    });
+    const other = await seedSubmission({ ...base, status: 'deleted' });
+    const purge = (seqs: number[]) => app.fetch(
+      new Request('https://form.sensor-cloud.org/admin/api/v1/submissions/purge', {
+        method: 'POST',
+        headers: { 'Cf-Access-Jwt-Assertion': adminJwt, Origin: 'https://form.sensor-cloud.org' },
+        body: JSON.stringify({ seqs }),
+      }), harness.env,
+    );
+    expect((await purge([])).status).toBe(400);
+    harness.r2.setFailOnDelete(key => key === flaky.r2Key);
+    expect(await (await purge([trash.seq, active.seq])).json()).toEqual({ removedCount: 1, pendingFiles: 1 });
+    expect(await harness.r2.get(own.r2Key)).toBeNull();
+    expect(await harness.r2.get(flaky.r2Key)).toBeTruthy();
+    harness.r2.setFailOnDelete(() => false);
+    await cleanupOrphanFiles(harness.env, now);
+    expect(await harness.r2.get(flaky.r2Key)).toBeNull();
+    expect(await harness.r2.get(shared.r2Key)).toBeTruthy();
+    expect(await harness.r2.get(pending.r2Key)).toBeTruthy();
+    expect((await harness.d1.prepare('SELECT seq FROM submissions ORDER BY seq').all()).results)
+      .toEqual([{ seq: active.seq }, { seq: other.seq }]);
+    expect((await harness.d1.prepare('SELECT submission_seq FROM submission_files').all()).results)
+      .toEqual([{ submission_seq: active.seq }]);
   });
 
   it('2. filters enterpriseType (whole / part / all) in SQL BEFORE cursor pagination without losing rows or leaking cross-branch/legacy items', async () => {

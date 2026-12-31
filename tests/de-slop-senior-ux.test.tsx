@@ -725,7 +725,7 @@ describe('Batch 4 (TDD): 管理后台去卡片化工作台、零横向滚动 7 �
     vi.restoreAllMocks();
   });
 
-  it('1. 后台删除顶部 4 张 KPI 白卡与常驻容量大框：页签内嵌计数、容量为 0 时折入气泡且清理按钮禁用、导出收拢为单一“导出 Excel”下拉菜单、7 列表格零横向滚动且无行内红色直删', async () => {
+  it('1. 后台汇总与导出、切回页面刷新、表格行内删除需确认且不打开详情', async () => {
     const cleanOverview: AdminOverviewResponse = {
       totalActive: 2,
       todayActive: 1,
@@ -838,7 +838,10 @@ describe('Batch 4 (TDD): 管理后台去卡片化工作台、零横向滚动 7 �
     // 3) 导出收拢为简洁单一的“导出 Excel”下拉菜单（Q9）
     expect(screen.getByRole('button', { name: /导出 Excel/ })).toBeTruthy();
 
-    // 4) 表格严格收敛为 7 列业务列（含勾选列共 8 个 th），无 fixed 冻结列，医院摘要清晰且行内零“移入回收站”红色按钮
+    // 4) 切回后台刷新概览和列表，确认删除时保持当前记录。
+    cleanOverview.totalActive = 3;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(document.body.textContent).toContain('有效记录 (3)');
     const tableHeaders = Array.from(document.querySelectorAll('.itei-table thead th')).map((th) =>
       th.textContent?.trim(),
     );
@@ -846,7 +849,12 @@ describe('Batch 4 (TDD): 管理后台去卡片化工作台、零横向滚动 7 �
     expect(document.querySelectorAll('.ant-table-cell-fix-right')).toHaveLength(0);
     expect(document.body.textContent).toContain('光子计数能谱CT（共 2 项装备）');
     expect(document.body.textContent).toContain('放射科 · 主任医师');
-    expect(screen.queryByRole('button', { name: '移入回收站' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(await screen.findByText(/将第 .* 条记录移入回收站？/)).toBeTruthy();
+    expect(document.querySelector('.ant-drawer-open')).toBeNull();
+    cleanOverview.totalActive = 4;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(document.body.textContent).toContain('有效记录 (3)');
   });
 
   it('2. AnswerDrawer 与 PublishModal 严格遵循 GOV.UK Frontend v6.0 CHANGELOG：16px 字号下限、零 size="small"、抽屉底栏二次确认移入回收站、结构化北京时间日期时间输入', async () => {
